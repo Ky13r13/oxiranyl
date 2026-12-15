@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oxiranyl"
+dynamic = ["version"]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+oxiranyl = "chemflow.__main__:main"
+chemflow = "chemflow.__main__:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "chemflow.__version__"}
+
+[tool.setuptools]
+packages = ["chemflow", "oxiranyl"]
+
+[tool.setuptools.package-data]
+chemflow = ["web/*"]

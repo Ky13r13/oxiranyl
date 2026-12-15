@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Oxiranyl · Molecular inspector</title>
+<link rel="icon" href="/mark.svg">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <div class="brand"><img src="/mark.svg" alt="">Oxiranyl</div>
+    <nav aria-label="Main">
+      <button class="active" id="workspace"><i data-i="grid"></i>Workspace</button>
+      <button id="properties" disabled><i data-i="atom"></i>Properties</button>
+      <button id="history"><i data-i="history"></i>Session</button>
+      <button id="guide"><i data-i="book"></i>Guide</button>
+    </nav>
+    <div class="local"><b></b>Local only</div>
+    <button id="settings" class="icon" title="Viewer settings" aria-label="Viewer settings"><i data-i="settings"></i></button>
+  </div>
+</header>
+<main class="wrap">
+  <div class="heading">
+    <div class="fileIcon"><i data-i="molecule"></i></div>
+    <div class="file">
+      <div class="line"><h1 id="filename">Oxiranyl</h1><span id="sample" class="tag">Sample</span></div>
+      <div id="subtitle">Loading workspace…</div>
+    </div>
+    <div class="actions">
+      <button class="btn" id="export" disabled><i data-i="download"></i>Export report</button>
+      <button class="btn primary" id="open"><i data-i="folder"></i>Open file</button>
+    </div>
+  </div>
+  <div id="alert" role="alert" hidden><strong>File inspection failed</strong><span></span><button aria-label="Dismiss" class="icon"><i data-i="close"></i></button></div>
+  <div class="grid">
+    <section id="viewer" class="panel">
+      <canvas tabindex="0" id="scene" aria-label="Molecule coordinates. Drag or use arrows to rotate. Scroll or use plus and minus to zoom."></canvas>
+      <pre id="source" tabindex="0" hidden></pre>
+      <div class="viewerBar">
+        <div class="segment">
+          <button id="view" class="active"><i data-i="cube"></i>3D view</button>
+          <button id="code"><i data-i="code"></i>Source</button>
+        </div>
+        <div class="style">
+          <i data-i="balls"></i><select aria-label="Display style" id="mode"><option>Ball &amp; stick</option><option>Spacefill</option><option>Wireframe</option></select><i data-i="down"></i>
+        </div>
+        <button id="expand" class="icon" title="Expand view" aria-label="Expand view"><i data-i="expand"></i></button>
+      </div>
+      <div id="tools">
+        <button class="icon" title="Start rotation" id="spin" aria-label="Start rotation"><i data-i="play"></i></button>
+        <button class="icon" title="Reset view" aria-label="Reset view" id="reset"><i data-i="reset"></i></button>
+        <div class="divider"></div>
+        <button class="icon" id="minus" title="Zoom out" aria-label="Zoom out"><i data-i="minus"></i></button>
+        <output id="zoom">100%</output>
+        <button class="icon" id="plus" title="Zoom in" aria-label="Zoom in"><i data-i="plus"></i></button>
+      </div>
+      <button id="labels" class="icon" aria-label="Toggle atom labels" title="Toggle atom labels"><i data-i="tag"></i></button>
+      <div id="tooltip" hidden></div>
+    </section>
+    <aside class="panel">
+      <div class="sectionTitle"><i data-i="scan"></i>Inspection<button id="status" hidden><i data-i="check"></i>Layout passed</button></div>
+      <div class="stats">
+        <div><span><i data-i="atom"></i>Atoms</span><strong id="atoms">–</strong></div>
+        <div><span><i data-i="bond"></i>Bonds</span><strong id="bonds">–</strong></div>
+        <div><span><i data-i="stack"></i>Records</span><strong id="records">–</strong></div>
+      </div>
+      <div id="chooser" hidden><label for="record">Record</label><select id="record"></select></div>
+      <section id="descriptors" hidden>
+        <div class="sectionTitle"><i data-i="atom"></i>Molecular properties</div>
+        <div id="values" aria-live="polite"></div>
+        <button class="btn primary" id="calculate">Calculate properties</button>
+        <button class="btn" id="propertyExport" hidden><i data-i="download"></i>Save properties</button>
+        <p>Experimental · Identity and stereochemistry require review. BBB and ADMET remain unassessed.</p>
+      </section>
+      <section class="composition">
+        <h2>Element composition</h2>
+        <div id="parts"></div><div id="elements"></div>
+      </section>
+      <section class="details">
+        <h2>File details</h2>
+        <dl>
+          <dt>Format</dt><dd id="format"></dd>
+          <dt>Source lines</dt><dd id="lines"></dd>
+          <dt>SHA-256</dt><dd><code id="digest"></code><button class="icon" aria-label="Copy SHA-256" title="Copy SHA-256" id="copy"><i data-i="copy"></i></button></dd>
+        </dl>
+      </section>
+    </aside>
+  </div>
+  <section id="data" class="panel">
+    <div class="tableBar">
+      <div class="tabs">
+        <button data-table="Atoms" class="active">Atoms<span></span></button>
+        <button data-table="Bonds">Bonds<span></span></button>
+        <button data-table="Fields">Fields<span></span></button>
+        <button data-table="Checks">Checks</button>
+      </div>
+      <label class="search"><i data-i="search"></i><input type="search" id="search" aria-label="Filter rows" placeholder="Search atoms…"></label>
+    </div>
+    <div class="scroll"><table><thead></thead><tbody></tbody></table><p id="empty" hidden></p></div>
+  </section>
+  <footer><i data-i="info"></i>Inspection checks file layout only. Chemical identity, stereochemistry and biological effects are unassessed.</footer>
+</main>
+<input type="file" id="input" accept=".mol,.sdf" hidden>
+<dialog><div class="dialogHead"><h2></h2><button class="icon" id="close" aria-label="Close"><i data-i="close"></i></button></div><div id="content"></div></dialog>
+<div id="drop" hidden>Drop a V2000 MOL or SDF file</div>
+<div id="toast" hidden role="status"></div>
+</body>
+</html>
