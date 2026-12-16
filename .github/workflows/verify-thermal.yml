@@ -1,64 +1,59 @@
-name: Check the packaged Oxiranyl app on Apple Silicon
+name: Check upstream Oxiranyl thermal views
 on:
   push:
     branches: [codex/verify-thermal-mac]
 permissions:
-  actions: read
   contents: read
 jobs:
-  launch:
+  capture:
     runs-on: macos-26
-    timeout-minutes: 18
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      RUSTUP_TOOLCHAIN: stable
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
     steps:
-      - name: Wait for the package from the pinned PR commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for attempt in {1..45}; do
-            result=$(gh api repos/Ky13r13/oxiranyl/actions/runs/49712987867 --jq '.conclusion // .status')
-            case "$result" in
-              success) exit 0 ;;
-              queued|in_progress) sleep 20 ;;
-              *) echo "Package run returned $result"; exit 1 ;;
-            esac
-          done
-          exit 1
-      - uses: actions/download-artifact@v6
+      - uses: actions/checkout@v6
         with:
-          github-token: ${{ github.token }}
-          run-id: 49712987867
-          name: Oxiranyl-Apple-Silicon
-          path: build
-      - name: Verify and open arm64 disk image
+          repository: Snifim/oxiranyl
+          ref: b3c5759823df596498d4f7436b57e49ec260a8be
+          persist-credentials: false
+      - name: Build upstream with its post-merge render check
         run: |
-          set -eu
+          test "$(git rev-parse HEAD)" = b3c5759823df596498d4f7436b57e49ec260a8be
           sw_vers
           uname -m
-          test "$(uname -m)" = arm64
-          xcrun swift -e 'import Metal; print("Metal adapter:", MTLCreateSystemDefaultDevice()?.name ?? "unavailable")'
-          cd build
-          shasum -a 256 -c Oxiranyl-Apple-Silicon.dmg.sha256
-          mount="$RUNNER_TEMP/thermal-image"
-          mkdir "$mount"
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount" Oxiranyl-Apple-Silicon.dmg
-          trap 'hdiutil detach "$mount"' EXIT
-          app="$mount/Oxiranyl.app"
-          codesign --verify --strict "$app"
-          test "$(lipo -archs "$app/Contents/MacOS/Oxiranyl")" = arm64
-          "$app/Contents/MacOS/Oxiranyl" > "$RUNNER_TEMP/launch.log" 2>&1 &
-          pid=$!
-          sleep 12
-          cat "$RUNNER_TEMP/launch.log"
-          if ! kill -0 "$pid" 2>/dev/null; then
-            echo '::error::Application exited before the window check'
-            exit 1
-          fi
-          trap 'kill "$pid" || true; wait "$pid" || true; hdiutil detach "$mount"' EXIT
-          export APP_PID="$pid"
-          xcrun swift -e 'import CoreGraphics; import Foundation
-          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String:Any]] ?? []
-          let pid = Int(ProcessInfo.processInfo.environment["APP_PID"]!)!
-          let app = windows.filter { ($0["kCGWindowOwnerPID"] as? Int) == pid && ($0["kCGWindowLayer"] as? Int) == 0 }
-          print("Oxiranyl windows:", app.count)
-          if app.isEmpty { exit(1) }'
+          rustc -Vv
+          cargo test --locked --manifest-path native/Cargo.toml -- --nocapture
+          cargo build --locked --manifest-path native/Cargo.toml
+      - name: Capture only the three bundled 1IEP views
+        timeout-minutes: 3
+        run: |
+          mkdir frames
+          cd frames
+          ../native/target/debug/oxiranyl --check-thermal
+          python3 - <<'PY'
+          from pathlib import Path
+          import struct, zlib, hashlib
+          def chunk(tag, data):
+              return struct.pack('>I',len(data))+tag+data+struct.pack('>I',zlib.crc32(tag+data))
+          hashes=set()
+          for name in ('all','leaders','sticks'):
+              path=Path('thermal-'+name+'.ppm')
+              magic, size, maximum, data = path.read_bytes().split(b'\n',3)
+              w,h = map(int,size.split())
+              assert (magic,maximum)==(b'P6',b'255') and len(data)==w*h*3
+              print(name, w, h, hashlib.sha256(data).hexdigest())
+              hashes.add(hashlib.sha256(data).digest())
+              scanlines=b''.join(b'\0'+data[i:i+w*3] for i in range(0,len(data),w*3))
+              png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',w,h,8,2,0,0,0))
+              path.with_suffix('.png').write_bytes(png+chunk(b'IDAT',zlib.compress(scanlines))+chunk(b'IEND',b''))
+          assert len(hashes)==3
+          PY
+          shasum -a 256 *.png
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Oxiranyl-Mac-frames
+          path: frames/*.png
+          if-no-files-found: error
 
