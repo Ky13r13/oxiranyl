@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>Structure Library · Oxiranyl</title>
+<link rel="stylesheet" href="library.css">
+<script defer src="3Dmol-min.js"></script><script defer src="library.js"></script>
+</head>
+<body>
+<header><div><b class="logo">⬡</b> <strong>Oxiranyl</strong> <span>/</span> Structure Library</div><div><label><input type="checkbox" id="offline"> Offline</label>
+<button id="settings">Storage</button> <button id="import" class="primary">＋ Import files</button>
+<input type="file" id="files" hidden multiple accept=".pdb,.cif,.mmcif,.pdbqt,.map,.mrc,.sdf,.mol2,.xyz,.gz"></div></header>
+<main>
+<aside id="side"><nav></nav><h3>Collections</h3><div id="collections"></div>
+<details open><summary>Filters</summary>
+<label>Source<select id="source"><option>All sources</option><option>RCSB</option><option>EMDB</option><option>Zenodo</option><option>PubChem</option><option>AlphaFold</option><option>Import</option></select></label>
+<label>Method<select id="method"><option value="">All methods</option><option value="electron microscopy">Electron microscopy</option><option value="cryo">Cryo-EM (explicit)</option><option value="x-ray">X-ray crystallography</option><option value="nmr">NMR</option><option value="predicted">Predicted structures</option></select></label>
+<label>Resolution ≤ (Å)<input type="number" id="res" step=".1" min="0" placeholder="Any"></label>
+<label>Organism<input id="org" placeholder="Scientific name"></label>
+<label>Mass ≤ (kDa)<input type="number" id="mass" step=".1" min="0"></label>
+<label>Release / publication since<input type="date" id="date"></label>
+<label>File format<select id="format"><option value="">All formats</option></select></label>
+<button id="clear">Clear filters</button>
+<p>Filters refine the current page. Unknown values are excluded when a filter is active.</p>
+</details></aside>
+<div class="handle" id="left" title="Resize navigation"></div>
+<section>
+<div id="discovery">
+<form><input id="query" aria-label="Search structures" type="search" maxlength="180" placeholder="Name, organism, keyword, DOI or accession…" required><button class="primary" id="go">Search</button></form>
+<div class="row"><h1 id="heading">Discover</h1><div><button id="tableView">Table</button><button id="cards">Cards</button></div></div>
+<div id="suggestions"><h2>Find a public structure</h2><p>Search by name or choose an example. Each query goes to the selected public sources.</p>
+<div id="examples"></div><p>Use UniProt accessions for AlphaFold and compound names or CIDs for PubChem. Only the query leaves this library.</p></div>
+<div id="messages" role="status"></div><div id="results"></div>
+<div class="row" id="pages" hidden><button id="prev">← Previous</button><span id="page"></span><button id="next">Next →</button></div>
+</div>
+<div id="viewer" hidden>
+<div class="tools"><button id="back">← Results</button><strong id="caption"></strong><button id="full">Expand</button><button id="reset">Reset</button><button id="shot">PNG</button></div>
+<div id="scene"></div>
+<div class="tools" id="stylebar"><select id="style"><option>Cartoon</option><option>Ball and stick</option><option>Surface</option></select>
+<select id="color"><option>By chain</option><option>Secondary structure</option><option>By element</option></select>
+<span id="chains"></span></div>
+<div class="tools" id="contour" hidden>Density level <input type="range" id="level" step="any"><output id="value"></output> <span id="stride"></span></div>
+<p>Drag to rotate · Scroll to zoom · Ctrl-drag to pan</p>
+</div>
+<div id="downloads" hidden><h1>Downloads</h1><div id="jobs"></div></div>
+</section>
+<div class="handle" id="right" title="Resize details"></div>
+<aside id="detail"></aside>
+</main>
+<footer><span id="status" role="status">Ready</span><button id="queue">Downloads</button></footer>
+<div id="context" hidden></div><dialog id="preferences"><h2>File storage</h2><label>Existing directory for new originals<input id="storage"></label><p>Existing files stay in place. Records and notes remain in the local SQLite catalog. Use only public or synthetic data in this edition.</p><button id="dismiss">Cancel</button> <button class="primary" id="apply">Save</button></dialog>
+</body></html>

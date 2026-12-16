@@ -70,6 +70,9 @@ class Workspace(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path.startswith("/library/"):
+            from .library.http import serve
+            return serve(self)
         if self.headers.get("Host") != self.server.authority:
             return self.reply(b"Local requests only", status=403)
         if self.path == "/studies/docking/snapshot":
@@ -111,6 +114,9 @@ class Workspace(BaseHTTPRequestHandler):
         self.reply((WEB / asset).read_bytes(), mime)
 
     def do_POST(self):
+        if self.path.startswith("/library/"):
+            from .library.http import serve
+            return serve(self)
         host = self.server.authority
         if self.headers.get("Host") != host or self.headers.get("Origin") != "http://" + host:
             return self.reply(b"Local requests only", status=403)

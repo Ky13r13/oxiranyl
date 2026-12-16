@@ -8,6 +8,9 @@ dynamic = ["version"]
 requires-python = ">=3.11"
 dependencies = []
 
+[project.optional-dependencies]
+library = ["truststore==0.10.5"]
+
 [project.scripts]
 oxiranyl = "chemflow.__main__:main"
 chemflow = "chemflow.__main__:main"
@@ -16,7 +19,7 @@ chemflow = "chemflow.__main__:main"
 version = {attr = "chemflow.__version__"}
 
 [tool.setuptools]
-packages = ["chemflow", "oxiranyl"]
+packages = ["chemflow", "chemflow.library", "oxiranyl"]
 
 [tool.setuptools.package-data]
 chemflow = ["web/*", "public-inputs.json", "lab-reference.zip"]

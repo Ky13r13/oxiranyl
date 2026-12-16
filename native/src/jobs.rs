@@ -34,7 +34,7 @@ pub fn pick(ext: &[&str], limit: u64) -> Result<Option<(String, String)>, String
         s,
     )))
 }
-fn worker(project: Option<PathBuf>) -> Result<(PathBuf, PathBuf), String> {
+pub(crate) fn worker(project: Option<PathBuf>) -> Result<(PathBuf, PathBuf), String> {
     #[cfg(not(target_os = "macos"))]
     let _ = project;
     // A downloaded app must never discover executable Python code by walking

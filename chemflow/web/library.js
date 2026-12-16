@@ -1,0 +1,335 @@
+"use strict";
+const $=id=>document.getElementById(id);
+const node=(tag,text,cls)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el};
+const put=(id,...nodes)=>$(id).replaceChildren(...nodes);
+const statusLine=text=>$("status").textContent=text;
+const fail=e=>statusLine(e.message||String(e));
+const action=(text,fn,cls)=>{const b=node("button",text,cls);b.onclick=e=>{e.stopPropagation();Promise.resolve().then(fn).catch(fail)};return b};
+const link=(text,url)=>{const a=node("a",text,"link");a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a};
+const badge=text=>node("span",text,"tag");
+const bytes=n=>n>=1048576?(n/1048576).toFixed(1)+" MiB":(n/1024).toFixed(1)+" KiB";
+const format=name=>name.toLowerCase().replace(/\.gz$/,"").split(".").pop();
+const tabs=["Discover","My Library","Cryo-EM Maps","Published Datasets","Downloads","Favorites"];
+const sources=["RCSB","EMDB","Zenodo","PubChem","AlphaFold"];
+let tab=0,collection="",items=[],saved=[],prefs={},selected,page=1,query="",sort="source",dir=1,epoch=0;
+let next=false,viewer,volume,renderer=0,initialView;
+window.addEventListener("unhandledrejection",e=>fail(e.reason));
+
+async function api(path,data={},binary=false,upload=false){
+ const r=await fetch(path,{method:"POST",headers:{"X-Oxiranyl":"library",...(upload?{"X-Name":encodeURIComponent(data.name)}:{})},body:upload?data:JSON.stringify(data)});
+ if(!r.ok)throw Error(await r.text()||"Local library unavailable");
+ return binary?r:r.json();
+}
+async function refresh(){
+ ({rows:saved,prefs}=await api("list"));
+ const groups=[...new Set(saved.map(x=>x.collection).filter(Boolean))].sort();
+ put("collections",...groups.map(g=>action(g,()=>showTab(1,g),g===collection?"on":"")));
+ if(!groups.length)put("collections",node("small","Assign a collection in record details."));
+ items=items.map(x=>saved.find(y=>y.id===x.id)||x);
+}
+async function prefer(key,val){prefs=await api("prefs",{[key]:val})}
+function download(url,name){
+ const a=node("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
+}
+function blob(data,type,name){
+ const url=URL.createObjectURL(new Blob([data],{type}));download(url,name);setTimeout(()=>URL.revokeObjectURL(url),60000)
+}
+function metadata(x,csv){
+ const name=x.source+"-"+x.accession;
+ if(!csv)return blob(JSON.stringify(x,null,2),"application/json",name+".json");
+ const cell=v=>{let s=typeof v==="object"?JSON.stringify(v):String(v);if(/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'};
+ blob([Object.keys(x),Object.values(x)].map(row=>row.map(cell).join(",")).join("\r\n"),"text/csv",name+".csv");
+}
+async function edit(x,fields){
+ const value=await api("edit",{id:x.id,...fields});
+ items=items.map(r=>r.id===x.id?value:r);await refresh();details(value);render();statusLine("Catalog updated")
+}
+function details(x){
+ selected=x;
+ if(!x){put("detail",node("h2","Record details"),node("p","Choose a result to inspect its source, preview a file or save it to your library."));return}
+ const panel=$("detail");panel.replaceChildren(badge(x.source),badge(x.kind),node("h2",x.title),node("p",x.accession));
+ const fields={};
+ for(const [k,label] of [["collection","Collection"],["tags","Tags"],["notes","Notes"]]){
+  const l=node("label",label),input=node(k==="notes"?"textarea":"input");input.value=x[k]||"";input.maxLength=8000;l.append(input);fields[k]=input
+ }
+ const values=()=>Object.fromEntries(Object.entries(fields).map(([k,e])=>[k,e.value]));
+ panel.append(action(x.saved?"Save changes":"Save record",()=>edit(x,values()),"primary"),
+ action(x.favorite?"★ Favorite":"☆ Favorite",()=>edit(x,{...values(),favorite:!x.favorite})));
+ if(x.saved)panel.append(action("Archive",()=>edit(x,{...values(),saved:false})));
+ panel.append(node("h3","Files"));
+ const local=(f)=>{const box=node("div",null,"file");box.append(node("b",f.name),node("p",bytes(f.bytes)+" · Saved"),
+ action("View",()=>preview(x,f)),action("Reveal",()=>api("reveal",{id:x.id,sha:f.sha})),
+ action("Export",()=>download("export/"+x.id+"/"+f.sha,f.name)),node("p","SHA-256 "+f.sha),
+ node("small",f.path));panel.append(box)};
+ x.local.forEach(local);
+ x.files.forEach((f,i)=>{
+  if(x.local.some(y=>y.url===f.url))return;
+  const box=node("div",null,"file");box.append(node("b",f.name),node("p",f.name.toLowerCase().includes(".pdbqt")?"Published prepared file":f.conditional?"Legacy format · availability varies":f.size?bytes(f.size):"Remote file"));
+  box.append(action("Preview",()=>preview(x,f,i)),action("Download",async()=>{
+   if($("offline").checked)throw Error("Offline mode is active.");
+   await api("queue",{id:x.id,index:i});statusLine("Added to download queue");await poll()
+  }));panel.append(box)
+ });
+ if(!x.files.length&&!x.local.length)panel.append(node("p","No supported standalone file listed. See the original record."));
+ panel.append(node("h3","Provenance"));
+ const dl=node("dl");
+ for(const [k,v] of Object.entries({"Method":x.method,"Resolution":x.resolution&&x.resolution+" Å","Organism":x.organism,"Mass":x.mass&&x.mass+" kDa","Publication / release":x.date,"Version":x.version,"Authors":x.authors,"Publication":x.publication,"DOI":x.doi,"EMDB":x.emdb?.join(", "),"Related":x.related?.join(", "),"Abstract":x.abstract})){
+  if(v)dl.append(node("dt",k),node("dd",v))
+ }
+ panel.append(dl);
+ if(x.link)panel.append(link("Original entry",x.link));
+ if(x.doi)panel.append(link("Publication","https://doi.org/"+x.doi));
+ for(const [label,text] of [["Copy accession",x.accession],["Copy citation",[x.authors,x.publication||x.title,x.date,x.doi||x.link,x.source+" "+x.accession].filter(Boolean).join(". ")]]){
+  panel.append(action(label,async()=>{await navigator.clipboard.writeText(text);statusLine("Copied")}))
+ }
+ panel.append(action("JSON",()=>metadata(x,false)),action("CSV",()=>metadata(x,true)),...Object.values(fields).map(f=>f.parentNode));
+ panel.append(node("h3","History"));
+ for(const event of x.history)panel.append(node("p",event.stamp.slice(0,19).replace("T"," ")+" UTC · "+event.action+" · "+event.name))
+}
+function showTab(i,g=""){
+ epoch++;tab=i;collection=g;page=1;items=[];query="";next=false;
+ $("query").value="";$("messages").textContent="";$("go").disabled=false;
+ for(const b of $("examples").children)b.hidden=(i===2&&!b.textContent.startsWith("EMDB"))||(i===3&&!b.textContent.startsWith("Zenodo"));
+ $("heading").textContent=g||tabs[i];$("downloads").hidden=i!==4;
+ $("discovery").hidden=i===4;closeView();details();
+ $("source").disabled=i===2||i===3;
+ $("source").value=i===2?"EMDB":i===3?"Zenodo":"All sources";
+ document.querySelectorAll("nav button").forEach((b,j)=>b.classList.toggle("on",i===j));
+ render();refresh().then(render)
+}
+const localTab=()=>tab===1||tab===5;
+function scope(q){
+ const source=$("source").value;
+ if(source!=="All sources")return [source];
+ if(/^emd[-_ ]/i.test(q))return ["EMDB"];
+ if(/^(pdb:|pdb_)|^\d(?=.*[a-z])[a-z\d]{3}$/i.test(q))return ["RCSB"];
+ if(/^AF-|^[a-z]\d[a-z0-9]{3}\d$/i.test(q))return ["AlphaFold"];
+ if(/^10\./.test(q))return ["Zenodo","RCSB","EMDB"];
+ return ["RCSB","EMDB","Zenodo","PubChem"];
+}
+async function search(p=1){
+ const id=++epoch;
+ query=$("query").value.trim();page=p;next=false;items=[];details();closeView();
+ if(localTab()||!query)return render();
+ $("go").disabled=true;$("messages").textContent="Searching public records…";render();
+ const notes=[];
+ await Promise.all(scope(query).map(async source=>{
+  try{
+   if(source==="Import")throw Error("Open My Library for imported files.");
+   const r=await api("search",{source,q:query,page,offline:$("offline").checked});
+   if(id!==epoch)return;
+   items.push(...r.rows);next ||= r.rows.length>=6;
+   if(r.notice)notes.push(source+" · "+r.notice);
+   render()
+  }catch(e){notes.push(source+" · "+e.message)}
+ }));
+ if(id!==epoch)return;
+ $("go").disabled=false;
+ $("messages").textContent=notes.join("\n");render();
+}
+function matches(x){
+ const method=$("method").value,fmt=$("format").value;
+ const text=[x.title,x.organism,x.accession,x.doi,x.tags,x.notes,x.authors,x.publication,x.collection].join(" ").toLowerCase();
+ return (!collection||x.collection===collection)&&(!localTab()||text.includes($("query").value.toLowerCase()))&&
+ (tab!==5||x.favorite)&&($("source").value==="All sources"||x.source===$("source").value)&&
+ (!method||(method==="cryo"?/cryo[ -]?(?:electron|em)/i.test(x.title+" "+x.method):(x.method||"").toLowerCase().includes(method)))&&
+ (!$("res").value||x.resolution>0&&x.resolution<=+$("res").value)&&
+ (!$("mass").value||x.mass>0&&x.mass<=+$("mass").value)&&
+ (x.organism||"").toLowerCase().includes($("org").value.toLowerCase())&&
+ (!$("date").value||x.date>=$("date").value)&&
+ (!fmt||[...x.files,...x.local].some(f=>format(f.name)===fmt||f.name.toLowerCase().endsWith("."+fmt)))
+}
+let thumbnails=new IntersectionObserver(events=>events.forEach(async e=>{
+ if(!e.isIntersecting)return;
+ thumbnails.unobserve(e.target);
+ if($("offline").checked)return;
+ try{const r=await api("thumbnail",{id:e.target.dataset.id},true);e.target.src=URL.createObjectURL(await r.blob())}
+ catch{e.target.remove()}
+}));
+function render(){
+ const data=(localTab()?saved:items).filter(matches).sort((a,b)=>String(a[sort]??"").localeCompare(String(b[sort]??""),undefined,{numeric:true})*dir);
+ const cards=prefs.cards==="true";$("cards").classList.toggle("on",cards);$("tableView").classList.toggle("on",!cards);
+ $("suggestions").hidden=localTab()||!!query;
+ $("pages").hidden=localTab()||!query;$("prev").disabled=page===1;$("next").disabled=!next;
+ $("page").textContent="Page "+page+" · "+data.length+" shown";
+ thumbnails.disconnect();for(const img of $("results").querySelectorAll("img"))URL.revokeObjectURL(img.src);
+ put("results");if(!$("suggestions").hidden)return;
+ if(!data.length){if(!$("go").disabled)put("results",node("p","No matching records. Try a different query, filter or page."));return}
+ const wrap=node(cards?"div":"table",null,cards?"cards":""),body=node("tbody");
+ if(!cards){
+  const header=node("tr");
+  for(const [title,key] of [["Source","source"],["Record","title"],["Å","resolution"],["Method","method"],["Date","date"],["Organism","organism"],["Authors","authors"],["Publication","publication"]]){
+   const th=node("th",title+(sort===key?(dir===1?" ↑":" ↓"):""));th.onclick=()=>{dir=sort===key?-dir:1;sort=key;render()};header.append(th)
+  }
+  wrap.append(node("thead"),body);wrap.firstChild.append(header)
+ }
+ for(const x of data){
+  const r=node(cards?"article":"tr",null,cards?"card":"");r.tabIndex=0;r.classList.toggle("selected",selected?.id===x.id);
+  const choose=()=>{details(x);for(const e of wrap.querySelectorAll(".selected"))e.classList.remove("selected");r.classList.add("selected")};
+  r.onclick=choose;r.onkeydown=e=>{if(e.key==="Enter")choose()};
+  r.oncontextmenu=e=>{
+   e.preventDefault();choose();const menu=$("context");
+   const option=(label,fn)=>action(label,()=>{menu.hidden=true;return fn()});
+   put("context",option(x.favorite?"Remove favorite":"Add favorite",()=>edit(x,{favorite:!x.favorite})),
+     option("Copy accession",()=>navigator.clipboard.writeText(x.accession)),option("Export JSON",()=>metadata(x,false)));
+   menu.style.left=Math.max(0,Math.min(innerWidth-176,e.clientX))+"px";
+   menu.style.top=Math.max(0,Math.min(innerHeight-148,e.clientY))+"px";menu.hidden=false
+  };
+  const dest=cards?r:node("td");
+  if(cards&&x.thumbnail&&!$("offline").checked){const img=node("img");img.alt=x.accession;img.dataset.id=x.id;r.append(img);thumbnails.observe(img)}
+  const tag=badge(x.source);if(cards)r.append(tag);else{const td=node("td");td.append(tag);r.append(td)}
+  const fmts=new Set([...x.files,...x.local].map(f=>f.name.split(".").slice(1).join(".")));
+  dest.append(node("small",(x.favorite?"★ ":"")+x.accession),node("strong",x.title),node("small",[x.local.length?"On disk":x.saved?"Saved":"Online",...fmts].join(" · ")));
+  if(!cards)r.append(dest);
+  const cells=[x.resolution?(cards?x.resolution+" Å":x.resolution):"—",x.method||x.kind,x.date,x.organism,x.authors,x.publication];
+  if(cards)r.append(node("p",cells.slice(0,4).filter(Boolean).join(" · ")));
+  else for(const v of cells){const td=node("td",String(v||"—").slice(0,85));td.title=v||"";r.append(td)}
+  (cards?wrap:body).append(r)
+ }
+ put("results",wrap)
+}
+function closeView(){
+ renderer++;if(viewer){viewer.destroy();viewer=null} $("viewer").hidden=true;$("viewer").classList.remove("big");
+ $("discovery").hidden=tab===4;
+
+ volume=null
+}
+function draw(){
+ if(!viewer)return;
+ viewer.removeAllSurfaces();viewer.removeAllShapes();
+ if(volume){
+  const iso=Number($("level").value);$("value").value=iso.toPrecision(4);
+  viewer.addIsosurface(volume,{isoval:iso,color:"#358abe",opacity:0.86,smoothness:1});
+ }else{
+  const chains=[...$("chains").querySelectorAll("input:checked")].map(c=>c.value);
+  const filter=$("chains").childElementCount?{chain:chains}:{};
+  const scheme=["chain","ssPyMol","Jmol"][$("color").selectedIndex];
+  viewer.setStyle({},{});
+  if(!$("chains").childElementCount||chains.length){
+   const shape=$("style").selectedIndex;
+   if(shape===0){
+    viewer.setStyle(filter,{cartoon:{colorscheme:scheme}});
+    viewer.addStyle({...filter,hetflag:true},{stick:{radius:.18,colorscheme:"Jmol"}})
+   }else if(shape===1)viewer.setStyle(filter,{stick:{radius:.15,colorscheme:scheme},sphere:{scale:.25,colorscheme:scheme}});
+   else viewer.addSurface($3Dmol.SurfaceType.VDW,{opacity:.87,colorscheme:scheme},filter)
+  }
+ }
+ viewer.render()
+}
+async function preview(x,f,index){
+ if(!f.sha&&$("offline").checked)throw Error("Download a local copy before using offline preview.");
+ const version=++renderer;statusLine("Loading preview of "+f.name+"…");
+ try{
+  const response=await api("preview",{id:x.id,index,sha:f.sha},true);
+  const fmt=format(f.name),isMap=["map","mrc"].includes(fmt);
+  const raw=isMap?await response.arrayBuffer():await response.text();
+  if(renderer!==version)return;
+  if(!window.$3Dmol)throw Error("3Dmol.js is unavailable. See library installation instructions.");
+  $("discovery").hidden=true;$("viewer").hidden=false;$("caption").textContent=x.accession;
+  $("stylebar").hidden=isMap;$("contour").hidden=!isMap;put("chains");
+  if(!viewer)viewer=$3Dmol.createViewer($("scene"),{backgroundColor:"#f6f8fb",antialias:true});
+  viewer.clear();viewer.resize();volume=null;
+  if(isMap){
+   const fields=new DataView(raw);
+   const min=fields.getFloat32(76,true),max=fields.getFloat32(80,true),avg=fields.getFloat32(84,true);
+   if(!(min<max))throw Error("Constant map. No isosurface available.");
+   // Display maps alone in their local frame. No model/map alignment is implied.
+   for(let i=0;i<3;i++)fields.setFloat32(196+i*4,0,true);
+   volume=new $3Dmol.VolumeData(new Uint8Array(raw),"ccp4");
+   $("level").min=min;$("level").max=max;$("level").value=avg+(max-avg)*.18;
+   $("stride").textContent="Display stride "+response.headers.get("X-Stride")+" · local frame";
+  }else{
+   const m=viewer.addModel(raw,({mmcif:"cif",pdbqt:"pdb"})[fmt]||fmt);
+   const atoms=m.selectedAtoms({});
+   if(!atoms.length)throw Error("No readable atoms in this file.");
+   const chains=[...new Set(atoms.map(a=>a.chain).filter(Boolean))].sort();
+   if(chains.length&&atoms.some(a=>!a.chain)){for(const a of atoms)if(!a.chain)a.chain="";chains.push("")}
+   for(const c of chains){const l=node("label"),box=node("input");box.type="checkbox";box.value=c;box.checked=true;box.onchange=draw;l.append(box,document.createTextNode(c||"Other"));$("chains").append(l)}
+   $("style").selectedIndex=atoms.some(a=>a.atom==="CA"&&!a.hetflag)?0:1;
+  }
+  draw();viewer.zoomTo();viewer.render();initialView=viewer.getView();statusLine("Preview · "+f.name+" · "+(f.sha?"local":"temporary"))
+ }catch(e){if(version===renderer){closeView();fail(e)}}
+}
+let prior="",polling=false;
+async function poll(){
+ if(polling)return;polling=true;
+ try{
+  const jobs=await api("jobs");
+  const signature=jobs.map(j=>j.id+j.state).join(",");
+  if(prior!==signature){
+   await refresh();render();
+   const latest=saved.find(x=>x.id===selected?.id);
+   if(latest&&latest.history.length!==selected.history.length&&!document.activeElement.matches("input,textarea"))details(latest)
+  }
+  prior=signature;
+  const active=jobs.filter(j=>["Queued","Running"].includes(j.state));
+  $("queue").textContent="Downloads · "+active.length+" active";
+  const run=active.find(j=>j.state==="Running");
+  if(run)$("queue").textContent+=" · "+(run.checking?"Checking":run.total?Math.floor(100*run.done/run.total)+"%":bytes(run.done||0));
+  put("jobs",...jobs.map(j=>{
+   const box=node("div",null,"job"),progress=node("progress");
+   if(j.total){progress.max=j.total;progress.value=j.done}
+   box.append(node("strong",j.name),node("p",j.state+" · "+(j.checking?"Checking integrity":j.detail)));
+   if(j.state==="Running"){
+    box.append(progress,node("small",[bytes(j.done||0),j.total&&Math.floor(j.done*100/j.total)+"%",j.speed&&bytes(j.speed)+"/s",j.eta&&Math.ceil(j.eta)+" s left"].filter(Boolean).join(" · ")))
+   }
+   if(j.state!=="Complete"){
+    const cancel=active.includes(j);
+    box.append(action(cancel?"Cancel":"Retry",async()=>{if(!cancel&&$("offline").checked)throw Error("Offline mode is active.");await api(cancel?"cancel":"retry",{id:j.id});await poll()}))
+   }else box.append(action("Details",()=>details(saved.find(x=>x.id===j.item))));
+   return box
+  }));
+  if(!jobs.length)put("jobs",node("p","The queue is empty. Choose a file in Discover to start a download."))
+ }finally{polling=false}
+}
+async function init(){
+ await refresh();
+ document.querySelector("nav").append(...tabs.map((name,i)=>action(name,()=>showTab(i))));
+ for(const ext of ["pdb","cif","mmcif","pdbqt","map","mrc","sdf","mol2","xyz","gz"])$("format").append(node("option",ext));
+ for(const [source,q] of [["RCSB","4HHB"],["EMDB","EMD-1003"],["AlphaFold","P69905"],["PubChem","Aspirin"],["Zenodo","protein"]]){
+  $("examples").append(action(source+" · "+q,()=>{$("source").value=tab===2?"EMDB":tab===3?"Zenodo":source;$("query").value=q;return search()}))
+ }
+ for(const button of $("examples").children)button.title="Search public metadata";
+ document.querySelector("form").onsubmit=e=>{e.preventDefault();search()};
+ $("prev").onclick=()=>search(page-1);$("next").onclick=()=>search(page+1);
+ $("query").oninput=()=>{if(localTab())render()};
+ $("source").onchange=()=>{prefer("source",$("source").value);render()};
+ for(const id of ["res","org","mass","method","date","format"])$(id).oninput=render;
+ $("clear").onclick=()=>{for(const key of ["res","org","mass","method","date","format"])$(key).value="";if(!$("source").disabled)$("source").value="All sources";render()};
+ $("back").onclick=closeView;$("reset").onclick=()=>{viewer.setView(initialView);viewer.render()};
+ $("full").onclick=()=>{$("viewer").classList.toggle("big");viewer.resize();viewer.render()};
+ $("shot").onclick=()=>download(viewer.pngURI(),"oxiranyl.png");
+ $("level").onchange=draw;$("style").onchange=draw;$("color").onchange=draw;
+ $("queue").onclick=()=>showTab(4);
+ $("import").onclick=()=>$("files").click();
+ $("files").onchange=async()=>{
+  const files=[...$("files").files];$("files").value="";
+  for(const file of files){
+   statusLine("Importing "+file.name);
+   const record=await api("import",file,false,true);
+   await refresh();showTab(1);details(record);statusLine("Verified and stored "+file.name)
+  }
+ };
+ $("settings").onclick=()=>{$("storage").value=prefs.storage;$("preferences").showModal()};
+ $("dismiss").onclick=()=>$("preferences").close();
+ $("apply").onclick=async()=>{try{await prefer("storage",$("storage").value);$("preferences").close()}catch(e){$("preferences").close();fail(e)}};
+ for(const id of ["cards","tableView"])$(id).onclick=async()=>{await prefer("cards",id==="cards");render()};
+ for(const side of ["left","right"]){
+  const update=w=>document.documentElement.style.setProperty("--"+side,w+"px");
+  if(+prefs[side])update(+prefs[side]);
+  $(side).onpointerdown=e=>{
+   $(side).setPointerCapture(e.pointerId);let w;
+   $(side).onpointermove=p=>{w=Math.max(160,Math.min(innerWidth*.32,side==="left"?p.clientX-12:innerWidth-p.clientX-12));update(w);if(viewer&&!$("viewer").hidden)viewer.resize()};
+   $(side).onpointerup=()=>{$(side).onpointermove=null;if(w)prefer(side,w)}
+  }
+ }
+ document.onpointerdown=e=>{if(!$("context").contains(e.target))$("context").hidden=true};
+ document.onkeydown=e=>{
+  if(e.key==="Escape")$("context").hidden=true;
+  if(e.key==="Escape"&&!$("viewer").hidden)closeView();
+  if((e.ctrlKey||e.metaKey)&&e.key==="k"){e.preventDefault();showTab(0);$("query").focus()}
+ };
+ $("offline").onchange=()=>{render();statusLine($("offline").checked?"Offline · cached searches and saved files only. Existing transfers continue.":"Public search enabled")};
+ showTab(0);$("source").value=prefs.source||"All sources";await poll();setInterval(()=>poll().catch(fail),1200);
+}
+init().catch(fail);

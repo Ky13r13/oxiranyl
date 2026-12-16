@@ -56,6 +56,7 @@ if [[ "$archs" != arm64 ]]; then
 fi
 echo "Verified executable architecture $archs"
 otool -L "$exe"
+bash native/macos/library.sh "$bundle"
 codesign --force --sign - --timestamp=none "$bundle"
 codesign --verify --strict --verbose=2 "$bundle"
 ln -s /Applications "$stage/image/Applications"

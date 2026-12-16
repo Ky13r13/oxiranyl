@@ -4,6 +4,7 @@ mod density;
 mod data;
 mod jobs;
 mod lab;
+mod library;
 mod mesh;
 mod orientations;
 mod render;
@@ -119,6 +120,7 @@ struct App {
     edit: usize,
     site: usize,
     jobs: Jobs,
+    library: library::Library,
     sterics: sterics::Inspector,
     source: String,
     file: String,
@@ -147,6 +149,7 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let state = cc.wgpu_render_state.as_ref().expect("wgpu is required");
         let gpu = state.adapter.get_info();
+        let thermal = std::env::args_os().any(|s| s == "--show-thermal");
         let adapter = format!("{:?}  ·  {}", gpu.backend, gpu.name);
         cc.egui_ctx.set_theme(egui::Theme::Light);
         cc.egui_ctx.all_styles_mut(|s| {
@@ -180,12 +183,13 @@ impl App {
             compare_parent: false,
             v: View::new(render::Renderer::new(state)),
             tab: 0,
-            system: 0,
+            system: if thermal { 2 } else { 0 },
             pose: 0,
             trial: 0,
             edit: 0,
             site: 0,
             sterics: Default::default(),
+            library: Default::default(),
             jobs: Jobs {
                 center: [134.782, 167.762, 171.667],
                 size: 24.,
@@ -206,7 +210,7 @@ impl App {
             cutoff: -0.5,
             stretch: false,
             capture: std::env::args_os().any(|s| s == "--check-thermal").then(smoke::Capture::default),
-            heatmap: false,
+            heatmap: thermal,
             scope: orientations::Scope::All,
             density: true,
             show_selected: true,
@@ -338,7 +342,11 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 20.;
+                    ui.spacing_mut().item_spacing.x = if ui.available_width() < 1130. { 6. } else { 14. };
+                    if ui.add(egui::Button::new(RichText::new("Structure Library").size(13.).color(BLUE)).frame(false))
+                        .on_hover_text("Open public structures, density maps and saved files").clicked() {
+                        self.jobs.status = self.library.open(&self.jobs);
+                    }
                     let old = self.tab;
                     for k in [1, 2, 3, 0, 4, 5, 6] {
                         let active = self.tab == k;
@@ -1015,6 +1023,8 @@ impl eframe::App for App {
         self.render_check(ctx);
         self.header(ctx);
         egui::Window::new("Oxiranyl guide").open(&mut self.guide).default_width(440.).show(ctx,|ui|{
+            ui.heading("Structure Library");
+            ui.label("Open Structure Library for public models, maps and datasets. Search 4HHB or EMD-1003, select a record, then Preview or Download. Save record stores metadata only. Use My Library for offline files.");
             ui.heading("Inspect a binding pocket");
             ui.label("Choose a study above the title. Drag to rotate, right-drag to pan and scroll to zoom. Assembly shows the complete model. Reset view returns to the pocket.");
             ui.label("CP-17 edits load saved searches. Carfilzomib distance guides use the reacted positions in CP-17. Choose the experimental study to inspect its deposited bonds.");
