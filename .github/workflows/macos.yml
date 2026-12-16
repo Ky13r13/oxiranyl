@@ -14,7 +14,7 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: stable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Prepare Apple Silicon build
@@ -27,13 +27,13 @@ jobs:
         run: |
           set -o pipefail
           bash native/macos/package.sh 2>&1 | tee "$RUNNER_TEMP/package.log" || {
-            grep -iE 'error:|error\[|failed|panicked' "$RUNNER_TEMP/package.log" | tail -8 | while IFS= read -r line; do
+            grep -iE 'error:|error\[|failed:|panicked|invalid|unrecognized|not signed|not found|resource busy|denied' "$RUNNER_TEMP/package.log" | tail -8 | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit 1
           }
       - name: Upload disk image and checksum
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Oxiranyl-Apple-Silicon
           if-no-files-found: error

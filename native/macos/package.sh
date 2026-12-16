@@ -46,14 +46,26 @@ else
 fi
 cargo build "${args[@]}"
 install -m 755 "$CARGO_TARGET_DIR/$target/release/oxiranyl" "$exe"
-lipo -verify_arch arm64 "$exe"
+archs=$(lipo -archs "$exe")
+if [[ "$archs" != arm64 ]]; then
+    echo "error: Expected an arm64 executable, got $archs" >&2
+    exit 1
+fi
+echo "Verified executable architecture $archs"
 otool -L "$exe"
 codesign --force --sign - --timestamp=none "$bundle"
 codesign --verify --strict --verbose=2 "$bundle"
 ln -s /Applications "$stage/image/Applications"
 cd build
 dmg=Oxiranyl-Apple-Silicon.dmg
-hdiutil create -volname Oxiranyl -srcfolder "$stage/image" -ov -format UDZO "$dmg"
+for attempt in 1 2 3; do
+    if hdiutil create -volname Oxiranyl -srcfolder "$stage/image" -ov -format UDZO "$dmg"; then break; fi
+    if [[ "$attempt" == 3 ]]; then echo "error: Unable to create disk image" >&2; exit 1; fi
+    sleep 4
+done
 hdiutil verify "$dmg"
 shasum -a 256 "$dmg" | tee "$dmg.sha256"
 shasum -a 256 -c "$dmg.sha256"
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    echo "::notice::Verified $archs image $(cat "$dmg.sha256")"
+fi
