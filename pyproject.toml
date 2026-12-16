@@ -19,4 +19,4 @@ version = {attr = "chemflow.__version__"}
 packages = ["chemflow", "oxiranyl"]
 
 [tool.setuptools.package-data]
-chemflow = ["web/*"]
+chemflow = ["web/*", "public-inputs.json", "lab-reference.zip"]

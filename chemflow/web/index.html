@@ -4,29 +4,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Oxiranyl · Molecular inspector</title>
-<link rel="icon" href="/mark.svg">
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/studies.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
 <header>
   <div class="wrap bar">
-    <div class="brand"><img src="/mark.svg" alt="">Oxiranyl</div>
     <nav aria-label="Main">
-      <button class="active" id="workspace"><i data-i="grid"></i>Workspace</button>
-      <button id="properties" disabled><i data-i="atom"></i>Properties</button>
-      <button id="history"><i data-i="history"></i>Session</button>
-      <button id="guide"><i data-i="book"></i>Guide</button>
+      <button class="active" id="workspace">Workspace</button>
+      <button id="properties" disabled>Properties</button>
+      <button id="stoichiometry">Stoichiometry</button>
+      <button id="docking">Docking</button>
+      <button id="sar">SAR</button>
+      <button id="bbb">BBB</button>
+      <button id="validation">Validation</button>
+      <button id="history">Session</button>
+      <button id="guide">Guide</button>
     </nav>
-    <div class="local"><b></b>Local only</div>
     <button id="settings" class="icon" title="Viewer settings" aria-label="Viewer settings"><i data-i="settings"></i></button>
   </div>
 </header>
-<main class="wrap">
+<main class="wrap" id="inspector">
   <div class="heading">
-    <div class="fileIcon"><i data-i="molecule"></i></div>
     <div class="file">
-      <div class="line"><h1 id="filename">Oxiranyl</h1><span id="sample" class="tag">Sample</span></div>
+      <h1 id="filename">Oxiranyl</h1>
       <div id="subtitle">Loading workspace…</div>
     </div>
     <div class="actions">
@@ -36,7 +39,7 @@
   </div>
   <div id="alert" role="alert" hidden><strong>File inspection failed</strong><span></span><button aria-label="Dismiss" class="icon"><i data-i="close"></i></button></div>
   <div class="grid">
-    <section id="viewer" class="panel">
+    <section id="viewer" class="panel flat">
       <canvas tabindex="0" id="scene" aria-label="Molecule coordinates. Drag or use arrows to rotate. Scroll or use plus and minus to zoom."></canvas>
       <pre id="source" tabindex="0" hidden></pre>
       <div class="viewerBar">
@@ -61,19 +64,20 @@
       <div id="tooltip" hidden></div>
     </section>
     <aside class="panel">
-      <div class="sectionTitle"><i data-i="scan"></i>Inspection<button id="status" hidden><i data-i="check"></i>Layout passed</button></div>
+      <div class="sectionTitle">Inspection<button id="status" hidden><i data-i="check"></i>Layout passed</button></div>
       <div class="stats">
-        <div><span><i data-i="atom"></i>Atoms</span><strong id="atoms">–</strong></div>
-        <div><span><i data-i="bond"></i>Bonds</span><strong id="bonds">–</strong></div>
-        <div><span><i data-i="stack"></i>Records</span><strong id="records">–</strong></div>
+        <div><span>Atoms</span><strong id="atoms">–</strong></div>
+        <div><span>Bonds</span><strong id="bonds">–</strong></div>
+        <div><span>Records</span><strong id="records">–</strong></div>
       </div>
       <div id="chooser" hidden><label for="record">Record</label><select id="record"></select></div>
       <section id="descriptors" hidden>
-        <div class="sectionTitle"><i data-i="atom"></i>Molecular properties</div>
+        <div class="sectionTitle">Molecular properties</div>
         <div id="values" aria-live="polite"></div>
         <button class="btn primary" id="calculate">Calculate properties</button>
+        <button class="btn" id="toWorksheet" hidden>Add to stoichiometry</button>
         <button class="btn" id="propertyExport" hidden><i data-i="download"></i>Save properties</button>
-        <p>Experimental · Identity and stereochemistry require review. BBB and ADMET remain unassessed.</p>
+        <button id="labExample">Explore benzoic acid</button>
       </section>
       <section class="composition">
         <h2>Element composition</h2>
@@ -89,12 +93,13 @@
       </section>
     </aside>
   </div>
+  <section id="lab" hidden aria-label="Laboratory properties"></section>
   <section id="data" class="panel">
     <div class="tableBar">
       <div class="tabs">
-        <button data-table="Atoms" class="active">Atoms<span></span></button>
-        <button data-table="Bonds">Bonds<span></span></button>
-        <button data-table="Fields">Fields<span></span></button>
+        <button data-table="Atoms" class="active">Atoms</button>
+        <button data-table="Bonds">Bonds</button>
+        <button data-table="Fields">Fields</button>
         <button data-table="Checks">Checks</button>
       </div>
       <label class="search"><i data-i="search"></i><input type="search" id="search" aria-label="Filter rows" placeholder="Search atoms…"></label>
@@ -102,6 +107,19 @@
     <div class="scroll"><table><thead></thead><tbody></tbody></table><p id="empty" hidden></p></div>
   </section>
   <footer><i data-i="info"></i>Inspection checks file layout only. Chemical identity, stereochemistry and biological effects are unassessed.</footer>
+</main>
+<main class="wrap" id="study" hidden>
+  <div class="heading">
+    <div class="file"><select id="systemChoice" aria-label="Docking system" hidden><option value="docking">Imatinib · ABL · 1IEP</option><option value="tv20s">CP-17 · Tv20S · 8P0T</option></select><h1 id="studyTitle"></h1><p id="studyMeta"></p></div>
+    <div class="actions">
+      <button class="btn" id="newStudy">New study</button>
+      <button class="btn" id="studySave"><i data-i="download"></i>Export results</button>
+      <button class="btn primary" id="studyRun"><i data-i="play"></i>Run benchmark</button>
+    </div>
+  </div>
+  <p id="progress" role="status" hidden></p>
+  <div id="results"></div>
+  <footer>Public benchmark · Independent review pending</footer>
 </main>
 <input type="file" id="input" accept=".mol,.sdf" hidden>
 <dialog><div class="dialogHead"><h2></h2><button class="icon" id="close" aria-label="Close"><i data-i="close"></i></button></div><div id="content"></div></dialog>

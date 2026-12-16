@@ -1,7 +1,12 @@
+import {addCompound} from './stoichiometry.js';
 import {viewer, geometry, element} from './viewer.js';
+import {studies} from './studies.js';
+import {renderLab} from './lab.js';
 
 const $ = id => document.getElementById(id);
 const paths = {
+  layers:'M2 8l10-5 10 5-10 5zM2 13l10 5 10-5M2 18l10 5 10-5',
+  chart:'M3 3v18h18M7 15l4-6 4 3 6-8',
   grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   history:'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2',
   book:'M12 6C9 4 5 4 2 5v14q5-2 10 0 5-2 10 0V5q-5-1-10 1v13',
@@ -69,6 +74,7 @@ $('close').onclick=()=>dialog.close();
 dialog.onclick=e=>{if(e.target===dialog)dialog.close()};
 
 const scene=viewer(pick);
+const pilot=studies(()=>scene.spin(false),modal,choice,currentCompound);
 const session=[];
 let current, record, shape, tab='Atoms', selected, sequence=0;
 const size = n => n<1024?n+' B':(n/1024).toFixed(1)+' KiB';
@@ -99,11 +105,13 @@ async function load(input) {
     session.unshift(entry);
     session.length=Math.min(session.length,10);
     await show(entry);
+    if(current===entry)return entry;
   }catch(err){
     if(seq===sequence)error(err.message+(current?' The previous file is still open.':''));
   }
 }
 async function show(entry) {
+  pilot.leave();
   const seq=++sequence;
   const text=await entry.file.text();
   if(seq!==sequence)return;
@@ -112,8 +120,7 @@ async function show(entry) {
   $('alert').hidden=true;
   $('filename').textContent=file.name;
   $('filename').title=file.name;
-  $('sample').hidden=!sample;
-  $('subtitle').textContent=['V2000',size(file.size),model.records.length+' record'+(model.records.length>1?'s':'')].join('  ·  ');
+  $('subtitle').textContent=[sample?(file.name==='Benzoic-acid.mol'?'Reference example · 2D':'Synthetic sample · V2000'):'V2000',size(file.size),model.records.length+' record'+(model.records.length>1?'s':'')].join('  ·  ');
   $('digest').textContent=model.sha256.slice(0,9)+'…'+model.sha256.slice(-7);
   $('digest').title=model.sha256;
   $('format').textContent=file.name.toLowerCase().endsWith('.mol')?'MOL · V2000':'SDF · V2000';
@@ -145,7 +152,6 @@ function chooseRecord(index) {
     row.append(dot(s),label,node('span',count),node('span',(100*count/record.atoms).toFixed(1)+'%'));
     $('elements').append(row);
   }
-  document.querySelectorAll('[data-table] span').forEach((el,i)=>el.textContent=[record.atoms,record.bonds,record.fields.length][i]);
   switchView(false);
   scene.setData(shape);changeTab('Atoms');
   if(!$('descriptors').hidden)renderProperties();
@@ -263,12 +269,15 @@ $('input').onchange=e=>{
 };
 window.ondragover=e=>{
   e.preventDefault();
-  if(!dialog.open&&e.dataTransfer.types.includes('Files'))$('drop').hidden=false;
+  if(!dialog.open&&!document.querySelector('.researchGrid,.importer')&&e.dataTransfer.types.includes('Files'))$('drop').hidden=false;
 };
 window.ondragleave=e=>{if(!e.relatedTarget)$('drop').hidden=true};
 window.ondrop=e=>{
   e.preventDefault();$('drop').hidden=true;
   if(!e.dataTransfer.files.length)return;
+  if(document.querySelector('.researchGrid'))return;
+  const importer=document.querySelector('.importer');
+  if(importer)return importer.ondrop(e);
   dialog.close();
   if(e.dataTransfer.files.length!==1)return error('Choose one file at a time.');
   load(e.dataTransfer.files[0]);
@@ -294,11 +303,33 @@ $('export').onclick=()=>{
 };
 function setProperties(open) {
   $('descriptors').hidden=!open;
+  $('lab').hidden=true;
   $('workspace').classList.toggle('active',!open);
   $('properties').classList.toggle('active',open);
   if(open)renderProperties();
 }
+function currentCompound(){
+  const report=current?.properties?.data,r=report?.records[record.id-1];
+  if(r?.status!=='calculated')return null;
+  const start=record.first_line-1,end=start+5+record.atoms+record.bonds;
+  const source=$('source').textContent;
+  const block=source.split(/\r\n?|\n/).slice(start,end).join('\n')+'\n';
+  return {block,name:report.lab_references[r.lab_key]?.name||r.title||r.values.formula,mw:r.values.molar_mass_g_mol,
+    async structure(){
+      return (await request(new File([block],'record.mol'),'scheme.json')).json();
+    }};
+}
+$('toWorksheet').onclick=async()=>{
+  const item=currentCompound();
+  if(!item)return;
+  $('toWorksheet').disabled=true;
+  try{await addCompound(item);pilot.open('stoichiometry')}
+  catch(err){modal('Check this structure');$('content').append(node('p',err.message))}
+  finally{$('toWorksheet').disabled=false}
+};
 function renderProperties() {
+  $('lab').hidden=true;$('lab').replaceChildren();
+  $('labExample').hidden=current.sample&&current.file.name==='Benzoic-acid.mol';
   const output=$('values');
   output.replaceChildren();
   const report=current.properties?.data;
@@ -306,8 +337,9 @@ function renderProperties() {
   $('calculate').disabled=!!current.busy;
   $('calculate').textContent=current.busy?'Calculating…':'Calculate properties';
   $('propertyExport').hidden=!report;
+  $('toWorksheet').hidden=!currentCompound();
   if(!report){
-    output.append(node('p','Calculate 2D descriptors locally with RDKit for all records in this file. Use synthetic development inputs only.','notice'));
+    output.append(node('p','Calculate descriptors for this file and check for reported solubility, boiling and melting points. Reference data requires a matching structure.','notice'));
     if(current.problem)output.append(node('small',current.problem));
     return;
   }
@@ -318,12 +350,14 @@ function renderProperties() {
     const v=result.values, list=node('dl');
     const fields=[
       ['Formula',v.formula],['Molar mass',v.molar_mass_g_mol.toFixed(3)+' g/mol'],
+      ['Exact mass',result.exact_mass_Da.toFixed(5)+' Da'],
       ['cLogP',v.clogp.toFixed(3)],['TPSA (N/O)',v.tpsa_A2.toFixed(2)+' Å²'],
       ['H-bond donors',v.hbd],['H-bond acceptors',v.hba],
       ['Rotatable bonds',v.rotatable_bonds],['Formal charge',v.formal_charge]
     ];
     for(const [label,value] of fields)list.append(node('dt',label),node('dd',value));
     output.append(list);
+    renderLab($('lab'),output,result,report);
   }
   const rejected=report.records.filter(r=>r.status==='rejected').length;
   output.append(node('small','RDKit '+report.rdkit+' · '+(report.records.length-rejected)+' calculated · '+rejected+' rejected'));
@@ -338,14 +372,22 @@ $('calculate').onclick=async()=>{
       throw Error('Results did not match the open file. Reopen it to retry.');
     entry.properties={blob,data};
   }catch(err){entry.problem=err.message}
-  finally{entry.busy=false;if(current===entry)renderProperties()}
+  finally{entry.busy=false;if(current===entry&&!$('descriptors').hidden)renderProperties()}
+};
+$('labExample').onclick=async()=>{
+  const entry=await load('Benzoic-acid.mol');
+  if(!entry||entry!==current)return;
+  setProperties(true);
+  await $('calculate').onclick();
+  if(current===entry&&!$('lab').hidden)$('lab').scrollIntoView({block:'nearest'});
 };
 $('propertyExport').onclick=()=>save('properties.json');
 $('properties').onclick=()=>{
+  pilot.leave();
   setProperties(true);
   if(matchMedia('(max-width:900px)').matches)$('descriptors').scrollIntoView({block:'nearest'});
 };
-$('workspace').onclick=()=>{setProperties(false);window.scrollTo(0,0)};
+$('workspace').onclick=()=>{pilot.leave();setProperties(false);window.scrollTo(0,0)};
 $('history').onclick=()=>{
   modal('Session');
   $('content').append(node('p','The last 10 files stay in this tab’s memory until you reload or close it.'));
@@ -353,11 +395,22 @@ $('history').onclick=()=>{
   if(session.length>1)choice('Clear other files','Keep the open structure only','close',()=>session.splice(0,session.length,current));
 };
 $('guide').onclick=()=>{
-  modal('Workspace guide');
+  modal('Oxiranyl guide');
   for(const [title,description] of [
+    ['Laboratory properties','Open Properties and calculate or try benzoic acid. Filter solubility by solvent and temperature. Expand a source for measurement details. The library compares exact structures and leaves missing data unfilled.'],
+    ['Stoichiometry','Save as ChemDraw CDXML or MDL RXN, or paste reaction SMILES. Review the structures and roles, choose a step, then add it to the worksheet. Confirm ratios, scale, physical form and purity. Export CSV before reload.'],
+    ['Custom studies','Choose New study from Docking, SAR or BBB. Preview a protein by selecting a preset or a fitted PDB or mmCIF model. Docking requires a separately reviewed rigid PDBQT and box. BBB uses one ligand. SAR requires comparable measured outcomes. Export before leaving.'],
+    ['Choose a system','Docking opens Tv20S β5. Compare the three CP-17 searches with 8P0T. Edit molecule previews single tail changes. Accept loads the saved searches. Use the site menu for experimental copies or the system menu for imatinib.'],
+    ['Read the binding pocket','Drag to rotate, Shift-drag to pan and scroll to zoom. Select a residue for the closest heavy-atom pair. Distances alone do not assign hydrogen bonds. Use Visibility to isolate a residue, hide the ligand or reset.'],
+    ['Compare 1IEP poses','Choose a trial and pose. Turn on Crystal overlay and try Rank 2. Pink shows the experimental reference. Smaller RMSD means closer agreement. More negative Vina scores favor a pose under this model. Check missing and additional contacts separately.'],
+    ['Watch trials','Play trials steps through the saved top poses in execution order. A rerun updates after each completed search. These frames are separate outcomes, never a physical trajectory. The best score may be reached early.'],
+    ['Understand energy','Teal volume favors the chosen probe. Adjust cutoff and opacity or move a gradient slice through the pocket. MMFF94 colors internal stretching only. Neither layer measures affinity.'],
+    ['Interpret CP-17','8P0T is one cryo-EM model. The two copies per subunit are related. Agreement checks consistency only. A linked product and a predicted free ligand require separate chemical review.'],
+    ['Read BBB','Choose a classifier. Below the diagonal means predicted probabilities are too high in that bin. At the 0.50 cutoff, sensitivity counts positives recovered and specificity counts negatives correctly rejected. The labels give no brain concentration.'],
     ['Inspect a file','Choose Open file or drop a UTF-8 V2000 MOL or SDF onto the workspace. Use development files only. Switch SDF records in Inspection.'],
     ['Explore coordinates','Drag to rotate, scroll to zoom and click an atom or table row to highlight it. The viewer uses the supplied coordinates. Flat files remain flat. Radii and colors are illustrative.'],
     ['Molecular properties','Select Properties and calculate to use local RDKit. Save properties downloads a separate JSON report for all records, including any rejected records. The inspection ZIP is unchanged.'],
+    ['Public benchmarks','Docking and BBB show the latest completed public runs. Rerun only with approval. The probe field, ligand stretch penalties and BBB scores measure different quantities. Use the model notes under each plot.'],
     ['Understand the checks','Layout passed means the file meets the supported text layout. Atom flags and stereochemistry are not interpreted. Chemical identity, biological effects and predictions are unassessed.'],
     ['Keep work local','Oxiranyl uses a Python process on this computer. Downloads include file metadata. The ZIP also contains your original file. Keep confidential data outside this development workspace.']
   ])$('content').append(node('h2',title),node('p',description));
@@ -376,4 +429,12 @@ $('settings').onclick=()=>{
   toggle('Show dot grid',!$('viewer').classList.contains('flat'),v=>$('viewer').classList.toggle('flat',!v));
   $('content').append(node('p','Display changes leave counts, source bytes and exports unchanged.'));
 };
-load('Aster-01.mol');
+const initialStudy=location.hash.slice(1)||'tv20s';
+window.addEventListener('hashchange',()=>{
+  const study=location.hash.slice(1);
+  if(['docking','bbb','tv20s','sar','custom','validation','stoichiometry'].includes(study))pilot.open(study);
+  else if(!study)$('workspace').click();
+});
+load('Aster-01.mol').then(()=>{
+  if(['docking','bbb','tv20s','sar','custom','validation','stoichiometry'].includes(initialStudy))pilot.open(initialStudy);
+});

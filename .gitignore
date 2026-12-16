@@ -21,4 +21,5 @@ results/
 !examples/invalid.mol
 !examples/pair.sdf
 !chemflow/web/Aster-01.mol
+!chemflow/web/Benzoic-acid.mol
 !chemflow/web/pair.sdf

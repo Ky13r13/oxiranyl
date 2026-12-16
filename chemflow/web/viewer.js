@@ -21,14 +21,19 @@ export const element = s => Object.hasOwn(colors,s) ? colors[s] : [s,'#cda7dd',[
 
 const $ = id => document.getElementById(id);
 const identity = () => [[1,0,0],[0,1,0],[0,0,1]];
-function turn([x,y,z], a, b) {
+export function turn([x,y,z], a, b) {
   const u = x*Math.cos(a)+z*Math.sin(a), v = z*Math.cos(a)-x*Math.sin(a);
   return [u,y*Math.cos(b)-v*Math.sin(b),v*Math.cos(b)+y*Math.sin(b)];
 }
 
 // Orthographic software renderer. A common depth buffer keeps intersecting
 // sticks and spheres correctly ordered, including on machines without WebGL.
-function raster(ctx, width, height) {
+export function renderScale(width,height,dpr=globalThis.devicePixelRatio||1) {
+  // Keep the same backing store during wheel, drag and idle. Bound very large displays.
+  return Math.max(1,Math.min(Math.max(2,dpr),Math.sqrt(12000000/(width*height))));
+}
+
+export function raster(ctx, width, height) {
   const frame = ctx.createImageData(width,height);
   const depth = new Float32Array(width*height).fill(-Infinity);
   const pixels = frame.data;
@@ -39,7 +44,8 @@ function raster(ctx, width, height) {
     const spec = Math.max(0, -.26*nx - .44*ny + .858*nz);
     const edge = (1-nz)**3;
     const strength = (.34 + .78*light + .16*edge)*occlusion;
-    const gloss = (100*spec**65 + 44*spec**11 + 24*edge)*occlusion;
+    const s2=spec*spec,s4=s2*s2,s8=s4*s4,s16=s8*s8,s32=s16*s16;
+    const gloss = (84*s32*s32*spec + 35*s8*s2*spec + 18*edge)*occlusion;
     const i=index*4;
     pixels[i]=color[0]*strength+gloss;
     pixels[i+1]=color[1]*strength+gloss+edge*9;
@@ -58,11 +64,11 @@ function raster(ctx, width, height) {
       }
     }
   }
-  function stick(a,b,r,offset,dash) {
+  function stick(a,b,r,offset,dash,tube=false) {
     const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
     const len=Math.hypot(dx,dy);
     if(!len)return;
-    const ux=dx/len,uy=dy/len, slope=dz/Math.hypot(len,dz);
+    const ux=dx/len,uy=dy/len, distance=Math.hypot(len,dz),slope=dz/distance;
     const ax=a.x-uy*offset,ay=a.y+ux*offset;
     const xmax=Math.min(width,ax+Math.max(0,dx)+r), ymax=Math.min(height,ay+Math.max(0,dy)+r);
     for(let j=Math.max(0,Math.ceil(ay+Math.min(0,dy)-r));j<ymax;j++){
@@ -70,15 +76,50 @@ function raster(ctx, width, height) {
         const normal=((j-ay)*ux-(i-ax)*uy)/r;
         if(Math.abs(normal)>1)continue;
         const t=((i-ax)*ux+(j-ay)*uy)/len;
-        if(t<0 || t>1 || (dash && (t*7)%1<.42))continue;
         const n=Math.sqrt(1-normal*normal);
-        const occlusion=.68+.32*Math.min(1,Math.min(t,1-t)*2.7);
-        shade(j*width+i,a.z+t*dz+n*r,-uy*normal-ux*slope*n,ux*normal-uy*slope*n,
+        // For a continuous tube, intersect the tilted cylinder, including
+        // the projected end ellipses. Spherical joints fill only the gaps.
+        const axial=t+(tube?slope*n*r/len:0);
+        if(axial<0||axial>1||(dash&&(t*7)%1<.42))continue;
+        const occlusion=tube?1:.68+.32*Math.min(1,Math.min(t,1-t)*2.7);
+        shade(j*width+i,a.z+t*dz+n*r*(tube?distance/len:1),-uy*normal-ux*slope*n,ux*normal-uy*slope*n,
           n*Math.sqrt(1-slope*slope),t<.5?a.color:b.color,occlusion);
       }
     }
   }
-  return {sphere,stick,finish:()=>ctx.putImageData(frame,0,0)};
+  // Two-sided cartoon faces share the molecular depth buffer.
+  function triangle(a,b,c,color,limit=Infinity){
+    const bx=b.x-a.x,by=b.y-a.y,cx=c.x-a.x,cy=c.y-a.y;
+    const det=bx*cy-by*cx;
+    if(Math.abs(det)<1e-7)return;
+    const left=Math.max(0,Math.ceil(Math.min(a.x,b.x,c.x)));
+    const right=Math.min(width-1,Math.floor(Math.max(a.x,b.x,c.x)));
+    const top=Math.max(0,Math.ceil(Math.min(a.y,b.y,c.y)));
+    const bottom=Math.min(height-1,Math.floor(Math.max(a.y,b.y,c.y)));
+    for(let y=top;y<=bottom;y++)for(let x=left;x<=right;x++){
+      const u=((x-a.x)*cy-(y-a.y)*cx)/det;
+      const v=((y-a.y)*bx-(x-a.x)*by)/det;
+      if(u<0||v<0||u+v>1)continue;
+      const index=y*width+x,z=a.z+u*(b.z-a.z)+v*(c.z-a.z);
+      if(z>limit||depth[index]>=z)continue;
+      depth[index]=z;
+      const light=a.light+u*(b.light-a.light)+v*(c.light-a.light);
+      const i=index*4;
+      if(color){
+        pixels[i]=color[0]*light;
+        pixels[i+1]=color[1]*light;
+        pixels[i+2]=color[2]*light;
+      }else{
+        const shine=a.shine+u*(b.shine-a.shine)+v*(c.shine-a.shine);
+        for(let k=0;k<3;k++){
+          const base=a.rgb[k];
+          pixels[i+k]=(base+u*(b.rgb[k]-base)+v*(c.rgb[k]-base))*light+shine;
+        }
+      }
+      pixels[i+3]=255;
+    }
+  }
+  return {sphere,stick,triangle,depth,pixels,finish:()=>ctx.putImageData(frame,0,0)};
 }
 
 export function viewer(onPick) {
@@ -123,7 +164,7 @@ export function viewer(onPick) {
     ctx.textAlign='center';ctx.textBaseline='middle';
     basis.forEach(([u,v,w],i)=>{
       const dx=u-.48*w,dy=-v+.54*w;
-      ctx.fillStyle=ctx.strokeStyle=['#ff7882','#65eab3','#719cff'][i];
+      ctx.fillStyle=ctx.strokeStyle=['#cc3040','#008550','#0066cc'][i];
       ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+dx*21,y+dy*21);ctx.stroke();
       ctx.fillText('XYZ'[i],x+dx*32,y+dy*32);
     });
@@ -138,7 +179,7 @@ export function viewer(onPick) {
     }
     const w=canvas.clientWidth,h=canvas.clientHeight;
     if(!w||!h)return;
-    const d=Math.min(dragging||spinning?1:2,Math.sqrt(3200000/(w*h)));
+    const d=renderScale(w,h);
     canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
     const scale=zoom*Math.min(w*(w<500?.91:.83)/(fit[0]+.65*unit),(h-134)/(fit[1]+.92*unit));
     const mode=$('mode').selectedIndex;
@@ -163,7 +204,7 @@ export function viewer(onPick) {
     for(const {x,y,r,id,symbol,visible} of projected){
       if(!visible)continue;
       if(selected.includes(id)||hover===id){
-        ctx.strokeStyle='#65f5d2';ctx.lineWidth=2;
+        ctx.strokeStyle='#0071e3';ctx.lineWidth=2;
         ctx.beginPath();ctx.arc(x/d,y/d,r/d+4,0,7);ctx.stroke();
       }
       if(labels){

@@ -2,6 +2,8 @@
 
 Oxiranyl is the new name for the ChemFlow Phase I inspector. The command-line inspector and the local GUI share a V2000 parser and the same report writer. The original `chemflow` module, schema 1 keys and Markdown heading remain compatible with existing scripts and reports.
 
+Start with the [workflow and controls](docs/guide.md), [Tv20S and PyMOL evidence](docs/tv20s-review.md) and [scientific audit prompt](docs/oxiranyl-prompt.md). Docking opens by default. Select **Workspace** for the file inspector.
+
 ## Open the workspace
 
 On Windows, double-click **Oxiranyl.cmd** from the project folder. It prefers the separate RDKit environment in LocalAppData, then the existing `.venv`, then Python on PATH. For the basic inspector you can also run either command below from the project root.
@@ -30,7 +32,33 @@ PowerShell in this project, with the approved synthetic test environment
 
 Use a fresh output directory. A rejected record has no values. The command exits 1 if any record was rejected and saves successful records alongside rejection reasons. An invalid file layout fails before processing. Without RDKit the inspector still works and the properties command explains the missing dependency.
 
-This module reports formula, average molar mass, Wildman–Crippen cLogP, N/O polar surface area, hydrogen-bond donor and acceptor counts, strict rotatable bonds and formal charge. Results describe RDKit's interpretation of the input graph. Hydrogen counts can include implicit atoms absent from the viewer. No BBB model, docking or scientific release has been approved. See [method and environment](docs/adr/0002-properties.md).
+This module reports formula, average molar mass, exact mass, Wildman–Crippen cLogP, N/O polar surface area, hydrogen-bond donor and acceptor counts, strict rotatable bonds and formal charge. Results describe RDKit's interpretation of the input graph. Hydrogen counts can include implicit atoms absent from the viewer. See [method and environment](docs/adr/0002-properties.md).
+
+Use **Explore benzoic acid** to try the [offline solubility and thermal reference](docs/lab-reference.md). Reference matches require an eligible structure. Missing observations stay blank.
+
+## Reaction worksheet
+
+**Stoichiometry** reads expanded ChemDraw CDXML structures and steps, V2000 RXN, supported MOL/SDF files and reaction SMILES. Review the preview, then choose **Add to table**. Click a drawing to save an ACS-style SVG. Set the reference scale, confirm equivalents and material forms, then export CSV before reloading. Read the [workflow and assumptions](docs/guide.md#reaction-worksheet).
+
+**Validation** presents the [dated evidence snapshot](docs/validation-summary.md) and a Markdown download. The [SAR protocol](docs/sar-protocol.md) describes the assay audit, model controls and withholding rules.
+
+## New study
+
+Choose **New study** in Docking, BBB or SAR. Use only public or synthetic inputs. The [study guide](docs/guide.md#custom-studies) covers coordinate files, reviewed receptor requirements and the panel CSV template. The last result of each type appears in Validation until reload. The confirmed benchmarks and their stored reports remain separate.
+
+The published SAR panel contains measured inhibition, derived selectivity and separately sourced host-cell viability data. It has insufficient verified training structures for a built-in predictor. A new eligible public assay panel is required for exploratory regression. Chemical similarity and cross-validation do not establish experimental efficacy or safety.
+
+## Public benchmarks • experimental
+
+Open **Docking** or **BBB** from the top navigation. The 1IEP and BBB pilots load their latest successful local reports. The default [Tv20S study](docs/tv-redocking.md) compares independent noncovalent CP-17 searches with 8P0T. **Edit molecule** previews four terminal atom changes and loads precomputed searches on acceptance. **Export results** downloads its JSON, including versions and input hashes. **Run benchmark** asks before rerunning the fixed public study. Neither tab takes the open file as input. Local benchmark runs persist across restarts.
+
+- **Docking → 3D pocket** opens the saved imatinib pose with the heavy atoms of nearby 1IEP chain A residues. Drag or use arrow keys to rotate, Shift-drag to pan, scroll to zoom and press Home to reset. **Full chain** shows a ribbon cartoon. **Protein** offers an approximate solvent-excluded surface, ribbons with sticks, all heavy atoms or a hidden receptor. Selecting a residue shows its nearest heavy-atom distance to the ligand. The 4 Å cutoff indicates proximity only. Receptor sticks use inferred connectivity for display.
+- **Energy layer** switches between a translucent Vina probe volume, a movable YZ slice, MMFF94 bond stretch and no overlay. Change the probe, cutoff or opacity to inspect the field. All layers rotate together in the saved coordinate frame. No pose is edited or rescored.
+- **Docking → Affinity field** shows a slice of an AutoDock Vina probe grid for 1IEP. Pick a probe, move the X slider and use the pointer or arrow keys to read Y and Z samples. The white marker on the legend tracks the selected sample. Toggle **Contours**, **Pose** and **Reference** separately. The brightest contour marks zero. The full ligand is projected onto the plane. Change trial and pose to compare overlays against the same receptor field.
+- **Docking → Bond stretch** colors each ligand bond by its MMFF94 stretch penalty. **Separate atoms** rotates the view for each pose to reduce overlap. Choose **Original YZ plane** to match the field orientation. Select a bond and use **Explore length** to move the ring along the energy curve. The slider, curve and bonds share one color scale. The white dot marks the unchanged pose. Expand the explanation for the equation. Neither display measures bond dissociation or experimental binding free energy.
+- **BBB** compares ADMET-AI with two baselines. Switch classifiers to inspect calibration, sensitivity and specificity at 0.50. Expand **Dataset and model methods** for cohort exclusions and peptide-like subset counts.
+
+See [public results, limits and setup](benchmarks/results.md) and the [analysis plan](benchmarks/protocol-v1.md). The Tv20S pilot has a [separate protocol](benchmarks/tv-protocol.md). Scientific release, private inputs and general prediction remain outside that scope.
 
 ## Phase I research resources
 
@@ -82,3 +110,7 @@ Use ASCII unsigned three-column counts and bond fields, three ten-column decimal
 Read report.json or the same data in report.md. Compare sha256 with Get-FileHash examples/synthetic.mol on Windows or sha256sum examples/synthetic.mol on Linux and with the archived source.mol. Expect Synthetic, lines 1–8, two atoms, one bond and all five endpoints unassessed. The pair has Demo 1 and Demo 2. Line ranges exclude delimiters. Original bytes retain all header and metadata details. Python version, filename and line endings affect reproducibility. Compare identical input bytes under the same interpreter.
 
 The inspect command covers layout only. Uninterpreted atom flags, symbols, valence, stereochemistry and chemical identity require specialist validation. No inhibition, cellular, ADMET, CNS or therapeutic conclusions follow. See [evidence and backlog](references.md), [decisions](docs/adr/README.md) and [verification](docs/review.md).
+
+## Planned macOS support
+
+The offline viewer uses browser APIs, bundled public display assets and system fonts. The macOS build is pending. The current Windows launchers, study environment paths in `chemflow/studies.py` and pinned Vina executable require platform-specific alternatives. Test the viewer, packaging and separate research environments on the target Mac before publishing a supported release. Keep generated study directories, local environments and private data out of the GitHub release.

@@ -1,6 +1,6 @@
 # Prioritized work and benchmark plans
 
-All docking, coordinate access and BBB model work below is proposed. No downloads of benchmark coordinates, model weights or assay data, no docking and no BBB evaluation were performed. Existing public entry annotations were read on 15 December 2026. Obtain separate approval for tools, data access, licenses and compute before each study.
+**15 December 2026 update.** With specific researcher approval, the lead ran the [public pilot](protocol-v1.md) and integrated its results and fixed reruns in Oxiranyl. See [results and setup](results.md). Completed work covers 1IEP self-redocking, a limited structural inventory and exploratory BBB evaluation. The remaining gates below still apply to further studies and scientific release.
 
 ### 0 · Close Phase I
 
@@ -32,4 +32,4 @@ Deduplicate compounds across sources and hold out related scaffolds and peptide-
 
 ### 4 · Integration
 
-Only after independent acceptance, add approved workflows to the GUI and CLI with versioned reports, failure reasons, cross-platform checks and a separately reviewed private deployment. Keep descriptor output separate from predictions.
+The experimental GUI and CLI expose only the fixed public pilots with versioned reports. Require independent acceptance, cross-platform checks and a separately reviewed deployment for future production use. Keep descriptor output separate from predictions.

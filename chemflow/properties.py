@@ -4,7 +4,7 @@ import json
 import math
 import platform
 
-from . import __version__
+from . import __version__, lab
 from .intake import inspect, integers
 
 
@@ -56,7 +56,7 @@ def _describe(block, record):
     }
     if not all(math.isfinite(v) for v in values.values()):
         raise ValueError("Non-finite descriptor")
-    return dict(formula=formula, **values)
+    return dict(formula=formula, **values), lab.key_for(mol), desc.CalcExactMolWt(mol)
 
 
 def properties_json(path, raw, records):
@@ -66,13 +66,13 @@ def properties_json(path, raw, records):
         raise ValueError("RDKit unavailable. Start Oxiranyl with the separate RDKit environment.") from exc
 
     lines = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    rows = []
+    rows, references = [], {}
     for record in records:
         start = record["first_line"] - 1
         end = start + 5 + record["atoms"] + record["bonds"]
         row = dict(id=record["id"], title=record["title"], first_line=start + 1)
         try:
-            values = _describe(lines[start:end], record)
+            values, key, exact_mass = _describe(lines[start:end], record)
         except (ImportError, OSError) as exc:
             raise ValueError("RDKit descriptor modules unavailable. Check the RDKit environment.") from exc
         except ValueError as exc:
@@ -80,7 +80,14 @@ def properties_json(path, raw, records):
         except (RuntimeError, OverflowError):
             row.update(status="rejected", reason="RDKit could not process this record")
         else:
-            row.update(status="calculated", values=values)
+            if key and key not in references:
+                reference = lab.lookup(key)
+                if reference["status"] == "matched":
+                    references[key] = reference
+            else:
+                reference = references[key] if key else {"status": "review"}
+            row.update(status="calculated", values=values, exact_mass_Da=exact_mass,
+                       lab_status=reference["status"], lab_key=key if key in references else None)
         rows.append(row)
 
     report = dict(
@@ -91,6 +98,10 @@ def properties_json(path, raw, records):
                      "rotatable_bonds": "strict", "molar_mass_g_mol": "average"},
         limitations=["Synthetic checks only. Identity, stereochemistry and protonation unverified.",
                      "No docking, BBB, ADMET, potency or exposure predictions."],
+        lab_references=references,
+        lab_sources=lab.SOURCES,
+        lab_notes=["Exact canonical isomeric structure matches only. Check sample identity and form.",
+                   "Molar conversions are per litre of pure solvent. Boiling pressure unspecified."],
         validation="experimental", endpoints={"BBB": "unassessed", "ADMET": "unassessed",
                                                "CNS exposure": "unassessed"},
     )

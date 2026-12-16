@@ -1,0 +1,62 @@
+{
+  "1iep.cif.gz": {
+    "url": "https://files.rcsb.org/download/1iep.cif.gz",
+    "sha256": "b8e47f449cf3818f8ac3676a35ae87528dd22113206be33f21163eda07418331",
+    "study": "docking"
+  },
+  "1iep_ligand.pdbqt": {
+    "url": "https://raw.githubusercontent.com/forlilab/AutoDock-Vina/8eb40404f4f45608acb3b01427587ac049f27c1f/example/basic_docking/solution/1iep_ligand.pdbqt",
+    "sha256": "15fb35648d8c18c70317842f3a0631b73a19429c710a037ab07310084d579bb8",
+    "study": "docking"
+  },
+  "1iep_ligand.sdf": {
+    "url": "https://raw.githubusercontent.com/forlilab/AutoDock-Vina/8eb40404f4f45608acb3b01427587ac049f27c1f/example/basic_docking/solution/1iep_ligand.sdf",
+    "sha256": "051b8742c32adc05c07fb486a4e7c9327f84e131cee33ac4e6a568d07553eb38",
+    "study": "docking"
+  },
+  "1iep_receptor.box.txt": {
+    "url": "https://raw.githubusercontent.com/forlilab/AutoDock-Vina/8eb40404f4f45608acb3b01427587ac049f27c1f/example/basic_docking/solution/1iep_receptor.box.txt",
+    "sha256": "3dff08200b5b9c2ca0932c832c9dffc5823b39caec6c92f76be5f7c5ea49d8de",
+    "study": "docking"
+  },
+  "1iep_receptor.pdbqt": {
+    "url": "https://raw.githubusercontent.com/forlilab/AutoDock-Vina/8eb40404f4f45608acb3b01427587ac049f27c1f/example/basic_docking/solution/1iep_receptor.pdbqt",
+    "sha256": "f13cf3b36f61d87c3b58983e0b8ecf1c3456a685eb86dfe9ccfb139c7bdc2586",
+    "study": "docking"
+  },
+  "5le5.cif.gz": {
+    "url": "https://files.rcsb.org/download/5le5.cif.gz",
+    "sha256": "796a5168d7224ee38de92c086d30febe2a3b718c3c4bf4a241cbb55a76a71137",
+    "study": "docking"
+  },
+  "8p0t.cif.gz": {
+    "url": "https://files.rcsb.org/download/8p0t.cif.gz",
+    "sha256": "1c5b22afdff4d377d8c1f734cd66e517ea7be48fbd9c9f1f43cde60ba13e1346",
+    "study": "docking"
+  },
+  "9sdr.cif.gz": {
+    "url": "https://files.rcsb.org/download/9sdr.cif.gz",
+    "sha256": "c43483e3d78df8695c6335189e275458fa90867ea49f6f53882e0798e4d1dcad",
+    "study": "docking"
+  },
+  "9sdr_validation.xml.gz": {
+    "url": "https://files.rcsb.org/pub/pdb/validation_reports/sd/9sdr/9sdr_validation.xml.gz",
+    "sha256": "71c052c6a3be38206d823d25edceaeca97f16591726750d3dc452d377c6ba3a4",
+    "study": "docking"
+  },
+  "B3DB.tsv": {
+    "url": "https://raw.githubusercontent.com/theochem/B3DB/75dab1cc607bb7a03f3de5c576cffd223e767844/B3DB/B3DB_classification.tsv",
+    "sha256": "47a160aea1551423ead2aab70b301fb1646aea03cf151fd614eb37c78fa55b82",
+    "study": "bbb"
+  },
+  "bbb_martins.tab": {
+    "url": "https://dataverse.harvard.edu/api/access/datafile/4259566",
+    "sha256": "eb32676c7bf6e2bcd98b7625186bbb2ba4e4644c1d1468dfa18b6be665bd5e98",
+    "study": "bbb"
+  },
+  "vina.exe": {
+    "url": "https://github.com/forlilab/AutoDock-Vina/releases/download/v1.2.7/vina_1.2.7_win.exe",
+    "sha256": "e0c4b2715e0c1a74f6e92d0f3be0328ac97542eafbc111e6b1efad897a73cce5",
+    "study": "docking"
+  }
+}

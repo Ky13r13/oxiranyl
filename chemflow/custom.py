@@ -1,0 +1,278 @@
+"""One explicit local study per request. Never modifies the fixed pilot reports."""
+from collections import Counter
+from hashlib import sha256
+from importlib.metadata import version
+import json
+import math
+from pathlib import Path
+import platform
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Lock
+
+from . import studies
+from .sar import check
+
+PUBLIC = studies.HOME/"public-v1"
+LOCK = Lock()
+PRESETS = {"8p0t":studies.MANIFEST["8p0t.cif.gz"]["sha256"],
+           "9rkz":"b2af89bcef23b97308dfbd2be8944bdd6a7b419db7c9c90fdb64d45164ed3f79",
+           "1iep":studies.MANIFEST["1iep.cif.gz"]["sha256"]}
+TOOLS = {"structure":"tv-prep-313","dock":"tv-prep-313","bbb":"bbb-313","sar":"bbb-313"}
+
+
+def digest(text):
+    return sha256(text.encode()).hexdigest()
+
+
+def execute(raw):
+    job=json.loads(raw)
+    check(isinstance(job,dict) and isinstance(job.get("action"),str) and job["action"] in TOOLS,
+          "Unknown study.")
+    check(job.get("confirmed") is True,"Review the study inputs before running.")
+    folder=studies.HOME/TOOLS[job["action"]]
+    exe=folder/("Scripts/python.exe" if sys.platform=="win32" else "bin/python")
+    check(exe.is_file(),"Required isolated study environment unavailable.")
+    check(LOCK.acquire(blocking=False),"Another custom study is running.")
+    try:
+        worker=subprocess.run([exe,"-m","chemflow.custom"],input=raw,capture_output=True,
+                              cwd=Path(__file__).resolve().parents[1],timeout=390)
+        check(worker.returncode==0,"Study worker stopped. Check the local environment.")
+        data=json.loads(worker.stdout)
+        if "error" in data:
+            raise ValueError(data["error"])
+        return worker.stdout
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Study exceeded the local time limit.") from exc
+    finally:
+        LOCK.release()
+
+
+def coordinates(job):
+    import gemmi
+    key=job["protein"]
+    if key in PRESETS:
+        path=PUBLIC/(key+".cif.gz")
+        check(path.exists() and studies.digest(path)==PRESETS[key],"Missing or changed preset coordinates.")
+        structure=gemmi.read_structure(str(path))
+        sha=PRESETS[key]
+    else:
+        text=job["coordinates"]
+        check(key in ("cif","pdb") and 0<len(text)<=24000000,"Use a single PDB or mmCIF coordinate model up to 24 MB.")
+        sha=digest(text)
+        structure=(gemmi.read_pdb_string(text) if key=="pdb" else
+                   gemmi.make_structure_from_block(gemmi.cif.read_string(text).sole_block()))
+    check(len(structure)==1,"Select exactly one coordinate model before import.")
+    model=structure[0]
+    rows,ranges,other,lookup=[],[],Counter(),{}
+    names=set()
+    for chain in model:
+        for res in chain:
+            if res.het_flag!="A":
+                other[res.name]+=1
+                continue
+            num=res.seqid.num
+            check((chain.name,num) not in names and not res.seqid.icode.strip(),
+                  "Resolve insertion codes or duplicate residue numbers before import.")
+            names.add((chain.name,num))
+            atoms=[a for a in res if not a.element.is_hydrogen]
+            atoms.sort(key=lambda a:{"N":0,"CA":1,"C":2,"O":3}.get(a.name,4))
+            check([a.name for a in atoms[:4]]==["N","CA","C","O"],
+                  "Expected a protein model with complete N, CA, C and O backbones.")
+            points=[]
+            symbols=[]
+            for a in atoms:
+                k=(chain.name,num,res.name,a.name)
+                check(not a.altloc.strip("\0 ") and a.occ>0 and k not in lookup,
+                      "Resolve alternate locations, duplicate atoms and zero occupancy first.")
+                xyz=a.pos.tolist()
+                check(all(math.isfinite(x) and abs(x)<100000 for x in xyz),"Invalid protein coordinates.")
+                lookup[k]=xyz
+                symbols.append(a.element.name)
+                points.extend(round(x*1000) for x in xyz)
+            rows.append([chain.name,num,symbols,*points])
+    check(2<=len(rows)<=15000,"Choose a protein with 2 to 15,000 complete residues.")
+    for part,kind in [(h,"H") for h in structure.helices]+[(s,"E") for sh in structure.sheets for s in sh.strands]:
+        a,b=part.start,part.end
+        start,end=a.res_id.seqid.num,b.res_id.seqid.num
+        if a.chain_name==b.chain_name and 0<=end-start<=15000:
+            ranges.append([a.chain_name,start,end,kind])
+    return dict(rows=rows,ranges=ranges,sha256=sha,source=key,excluded=dict(other),
+                chains=len(set(r[0] for r in rows)),residues=len(rows),heavyAtoms=len(lookup),
+                resolution=structure.resolution or None),lookup
+
+
+def molecule(text):
+    from rdkit import Chem
+    check(isinstance(text,str) and 0<len(text)<=300000,"Choose one ligand or supply one SMILES.")
+    if "M  END" in text:
+        block=text.replace("\r\n","\n")
+        check(block.count("M  END")==1 and block.count("$$$$")<=1 and
+              ("$$$$" not in block or block.rstrip().endswith("$$$$")),"Use one MOL or SDF record.")
+        mol=Chem.MolFromMolBlock(block,strictParsing=True)
+    else:
+        check(len(text.strip().split())==1 and len(text)<4096,"Use a single SMILES without a name.")
+        mol=Chem.MolFromSmiles(text.strip())
+    check(mol and 1<=mol.GetNumHeavyAtoms()<=200 and len(Chem.GetMolFrags(mol))==1 and
+          not any(not a.GetAtomicNum() or a.HasQuery() or a.GetNumRadicalElectrons() or a.GetIsotope()
+                  for a in mol.GetAtoms()) and not any(b.HasQuery() for b in mol.GetBonds()) and
+          not Chem.GetMolSubstanceGroups(mol),"Use one defined organic molecule without radicals, queries or isotopes.")
+    check(any(a.GetAtomicNum()==6 for a in mol.GetAtoms()),"Use an organic ligand.")
+    check(all(t.specified==Chem.StereoSpecified.Specified for t in Chem.FindPotentialStereo(mol)),
+          "Specify unresolved stereochemistry before a study.")
+    for a in mol.GetAtoms():
+        a.SetAtomMapNum(0)
+    return Chem.MolFromSmiles(Chem.MolToSmiles(mol))
+
+
+def classify(mol, smiles):
+    import torch
+    from admet_ai import ADMETModel
+    from admet_ai.constants import DEFAULT_MODELS_DIR
+    from .benchmark_bbb import BACKBONE
+    if len(mol.GetSubstructMatches(BACKBONE))>=2:
+        return dict(status="Withheld",reason="Peptide-like subgroup had too few BBB+ examples for evaluation.")
+    approved=studies.latest("bbb")
+    check(approved is not None,"No BBB benchmark is available to verify the model weights.")
+    weights={str(p.relative_to(DEFAULT_MODELS_DIR)):studies.digest(p)
+             for p in sorted(Path(DEFAULT_MODELS_DIR).rglob("*.pt"))}
+    check(weights and weights==json.loads(approved.read_bytes())["results"]["weights"],
+          "Model weights differ from the last completed public evaluation.")
+    torch.set_num_threads(2)
+    torch.manual_seed(17)
+    engine=ADMETModel(drugbank_path=None,include_physchem=False,num_workers=0)
+    frame=engine.predict(smiles=[smiles])
+    check(list(frame.index)==[smiles],"The classifier could not retain this structure.")
+    score=float(frame["BBB_Martins"].iloc[0])
+    check(0<=score<=1,"Invalid BBB output.")
+    return dict(status="Exploratory",score=score,model="ADMET-AI BBB_Martins",weights=weights,
+                version=version("admet-ai"),benchmark=studies.digest(approved),
+                limit="Training overlap and domain membership unknown. No brain concentration or clinical inference.")
+
+
+def xyz(line):
+    return [float(line[i:i+8]) for i in (30,38,46)]
+
+
+def validate_receptor(text,lookup,center,size):
+    check(isinstance(text,str) and len(text)<=12000000,"Provide a reviewed rigid PDBQT.")
+    check(len(center)==3 and all(math.isfinite(x) for x in center) and 8<=size<=32,
+          "Specify X, Y and Z and a box side between 8 and 32 Å.")
+    seen=set()
+    close=0
+    for line in text.splitlines():
+        if not line.strip() or line.startswith(("REMARK","TER","END","#")):
+            continue
+        check(line.startswith(("ATOM  ","HETATM")),"Rigid receptor atoms only. Review the PDBQT.")
+        point=xyz(line)
+        check(all(math.isfinite(v) for v in point),"Invalid PDBQT coordinates.")
+        if line.split()[-1] in ("HD","H","HS"):
+            continue
+        k=(line[21].strip(),int(line[22:26]),line[17:20].strip(),line[12:16].strip())
+        check(k in lookup and k not in seen and math.dist(point,lookup[k])<=.02,
+              "Prepared receptor heavy atoms must match the model by chain, residue, name and position within 0.02 Å.")
+        seen.add(k)
+        close+=int(math.dist(point,center)<=size/2+4)
+    check(close>=5,"No substantial protein near the search center.")
+    missing=sum(1 for k,p in lookup.items() if k not in seen and
+                all(abs(x-c)<=size/2+5 for x,c in zip(p,center)))
+    check(not missing,"The PDBQT omits protein heavy atoms in or near the search box.")
+    return len(seen)
+
+
+def pose_bonds(result,mol):
+    block=result.split("ENDMDL")[0].splitlines()
+    mapping={}
+    for line in block:
+        if line.startswith("REMARK INDEX MAP "):
+            data=list(map(int,line.split()[3:]))
+            mapping.update(zip(data[::2],data[1::2]))
+    order=[int(line[6:11]) for line in block if line.startswith(("ATOM  ","HETATM"))
+           and line.split()[-1] not in ("HD","H","HS")]
+    ids=[order.index(mapping[i+1]) for i in range(mol.GetNumAtoms())]
+    check(len(set(ids))==len(order),"Ambiguous ligand atom map.")
+    return [[ids[b.GetBeginAtomIdx()],ids[b.GetEndAtomIdx()]] for b in mol.GetBonds()]
+
+
+def dock(job,mol):
+    import meeko
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+    info,lookup=coordinates(job)
+    receptor=job["receptor"]
+    center,size=list(map(float,job["center"])),float(job["size"])
+    retained=validate_receptor(receptor,lookup,center,size)
+    vina=PUBLIC/"vina.exe"
+    check(studies.digest(vina)==studies.MANIFEST["vina.exe"]["sha256"],"Unexpected Vina executable.")
+    ligand=Chem.AddHs(mol)
+    params=AllChem.ETKDGv3()
+    params.randomSeed=1700
+    check(AllChem.EmbedMolecule(ligand,params)==0 and AllChem.MMFFOptimizeMolecule(ligand,maxIters=3000)==0,
+          "Ligand embedding or MMFF minimization failed.")
+    setup,=meeko.MoleculePreparation().prepare(ligand)
+    body,ok,_=meeko.PDBQTWriterLegacy.write_string(setup,add_index_map=True)
+    check(ok,"Ligand PDBQT preparation failed.")
+    with TemporaryDirectory(prefix="oxiranyl-study-") as folder:
+        work=Path(folder)
+        (work/"receptor.pdbqt").write_text(receptor,encoding="utf8")
+        (work/"ligand.pdbqt").write_text(body,encoding="utf8")
+        cmd=[str(vina),"--receptor","receptor.pdbqt","--ligand","ligand.pdbqt","--out","poses.pdbqt",
+             "--cpu","2","--seed","1701","--exhaustiveness","4","--num_modes","5"]
+        for axis,val in zip("xyz",center):
+            cmd.extend(["--center_"+axis,str(val),"--size_"+axis,str(size)])
+        done=subprocess.run(cmd,cwd=work,capture_output=True,timeout=300)
+        check(done.returncode==0,"Vina did not complete. Check receptor, ligand and search box.")
+        result=(work/"poses.pdbqt").read_text()
+    poses=[]
+    for chunk in result.split("ENDMDL"):
+        score=next((float(line.split()[3]) for line in chunk.splitlines() if line.startswith("REMARK VINA RESULT:")),None)
+        if score is None:
+            continue
+        pts=[(line.split()[-1],xyz(line)) for line in chunk.splitlines()
+             if line.startswith(("ATOM  ","HETATM")) and line.split()[-1] not in ("H","HD","HS")]
+        check(len(pts)==mol.GetNumHeavyAtoms(),"Unexpected pose atom count.")
+        poses.append(dict(score=score,atoms=pts))
+    check(poses,"No poses were returned.")
+    info.pop("rows")
+    info.pop("ranges")
+    return dict(status="Exploratory",poses=poses,pdbqt=result,bonds=pose_bonds(result,mol),source=info,retained=retained,
+                receptorSHA256=digest(receptor),ligandPDBQTSHA256=digest(body),vinaSHA256=studies.digest(vina),
+                meeko=version("meeko"),command=cmd[1:],center=center,size=size,
+                limit="Single noncovalent rigid-receptor search. No binding or selectivity validation.")
+
+
+def run(job):
+    from rdkit import Chem
+    from rdkit.Chem.rdMolDescriptors import CalcMolFormula
+    action=job["action"]
+    base=dict(action=action,python=platform.python_version(),rdkit=version("rdkit"))
+    if action in ("structure","dock"):
+        base["gemmi"]=version("gemmi")
+    if action=="structure":
+        return {**base,**coordinates(job)[0]}
+    mol = molecule(job["ligand"])
+    smiles=Chem.MolToSmiles(mol)
+    base.update(smiles=smiles,formula=CalcMolFormula(mol),ligandSHA256=digest(job["ligand"]))
+    if action=="bbb":
+        result=classify(mol,smiles)
+    elif action=="sar":
+        from .sar import fit_panel,withheld
+        base.update(numpy=version("numpy"),scipy=version("scipy"))
+        result=(fit_panel(job["panel"],mol) if job.get("panel") else
+                withheld("No eligible training series in the built-in evidence. Supply a reviewed public assay panel."))
+    else:
+        result=dock(job,mol)
+    return {**base,**result}
+
+
+if __name__=="__main__":
+    from contextlib import redirect_stdout
+    with redirect_stdout(sys.stderr):
+        try:
+            output=run(json.loads(sys.stdin.buffer.read()))
+        except ValueError as exc:
+            output={"error":str(exc)[:240]}
+        except Exception:
+            output={"error":"Processing failed. Verify the supported file formats and isolated tools."}
+    sys.stdout.buffer.write(json.dumps(output,allow_nan=False).encode())
