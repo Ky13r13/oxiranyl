@@ -1,0 +1,31 @@
+name: Thermal pose viewer for Windows
+on:
+  push:
+    branches: [codex/thermal-pose-cloud]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      CARGO_TARGET_DIR: build/native-target
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record compiler
+        run: rustc -Vv
+      - name: Test desktop and validate WGSL
+        run: cargo test --release --locked --manifest-path native/Cargo.toml
+      - name: Compile Windows desktop
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
+      - name: Record executable hash
+        run: Get-FileHash build/native-target/release/oxiranyl.exe | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oxiranyl-windows-x64
+          path: build/native-target/release/oxiranyl.exe
+          if-no-files-found: error

@@ -1,9 +1,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod compute;
+mod density;
 mod data;
 mod jobs;
 mod lab;
 mod mesh;
+mod orientations;
 mod render;
 mod view;
 
@@ -117,6 +119,12 @@ struct App {
     iso: bool,
     cutoff: f32,
     stretch: bool,
+    heatmap: bool,
+    scope: orientations::Scope,
+    density: bool,
+    show_selected: bool,
+    cloud_opacity: f32,
+    equilibrium: orientations::Equilibrium,
     grid_image: Option<(usize, usize, egui::TextureHandle)>,
     selected: Option<usize>,
 }
@@ -181,6 +189,12 @@ impl App {
             iso: false,
             cutoff: -0.5,
             stretch: false,
+            heatmap: false,
+            scope: orientations::Scope::All,
+            density: true,
+            show_selected: true,
+            cloud_opacity: 0.58,
+            equilibrium: orientations::Equilibrium::default(),
             grid_image: None,
             selected: None,
         }
@@ -392,6 +406,7 @@ impl App {
                     });
                 });
                 if old!=self.system{
+                    self.scope=orientations::Scope::All;
                     self.pose=0;self.trial=0;self.v.reset();self.v.overlay=false;
                     self.show_field=false; self.jobs.confirmed=false;
                     if !self.jobs.busy(){self.jobs.status.clear()}
@@ -424,13 +439,58 @@ impl App {
             return;
         }
         let mut reference = None;
+        if self.system <= 2 {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.heatmap, false, "Pose list");
+                ui.selectable_value(&mut self.heatmap, true, "Pose heatmap");
+            });
+            if self.heatmap {
+                let rows = orientations::rows(&self.d, self.system, EDITS[self.edit]);
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.density, true, "Density cloud");
+                    ui.selectable_value(&mut self.density, false, "Pose sticks");
+                });
+                ui.horizontal_wrapped(|ui| {
+                    use orientations::Scope;
+                    ui.selectable_value(&mut self.scope, Scope::All, "All poses");
+                    if self.system == 2 {
+                        let label = if self.density { "Run leaders" } else { "Leaders + selection" };
+                        ui.selectable_value(&mut self.scope, Scope::Leaders, label);
+                    }
+                    ui.selectable_value(&mut self.scope, Scope::Single, "Selection only");
+                });
+                if self.density {
+                    ui.checkbox(&mut self.show_selected, "Selected pose");
+                    ui.add(egui::Slider::new(&mut self.cloud_opacity, 0.0..=1.0).text("Opacity"));
+                    small(ui, "Cyan to gold shows lower to higher local mean scores. Opacity shows overlap, not binding probability.");
+                } else {
+                    small(ui, "Thick sticks show the selection. Pink marks the optional reference.");
+                }
+                orientations::show(ui, &rows, &mut self.trial, &mut self.pose);
+                if self.density {
+                    let count = match self.scope {
+                        orientations::Scope::All => rows.iter().map(|r| r.len()).sum(),
+                        orientations::Scope::Leaders => rows.len(),
+                        orientations::Scope::Single => 1,
+                    };
+                    ui.label(format!("Cloud · {count} pose{}", if count == 1 { "" } else { "s" }));
+                    if self.scope == orientations::Scope::Leaders && self.pose != 0 {
+                        small(ui, "The selected pose is outside the run-leader cloud.");
+                    }
+                }
+                self.equilibrium.show(ui);
+                ui.separator();
+            }
+        }
         match self.system {
             0 => {
                 ui.heading("Pose comparison");
                 small(ui, "β5   ·   Chain L   ·   Top pose per search");
                 let v = &self.d.cp["variants"][EDITS[self.edit]];
                 ui.label(v["formula"].as_str().unwrap());
-                pose_rows(ui, list(&v["runs"]), &mut self.pose, Some("RMSD"));
+                if !self.heatmap {
+                    pose_rows(ui, list(&v["runs"]), &mut self.pose, Some("RMSD"));
+                }
                 ui.checkbox(&mut self.v.overlay, "Show comparison");
                 ui.horizontal(|ui| {
                     ui.label("Compare with");
@@ -482,7 +542,9 @@ impl App {
                 ui.heading("Pose geometry");
                 small(ui, "8P0T   /   Tv20S β5   /   Chain L");
                 let cf = &self.d.cf;
-                pose_rows(ui, list(&cf["poses"]), &mut self.pose, None);
+                if !self.heatmap {
+                    pose_rows(ui, list(&cf["poses"]), &mut self.pose, None);
+                }
                 ui.strong("Covalent geometry");
                 let mol = self.d.cf_pose(self.pose);
                 for ((a, b), label) in mol
@@ -505,29 +567,35 @@ impl App {
                 small(ui, "ABL kinase   /   1IEP   /   Chain A");
                 let abl = &self.d.abl["results"];
                 let runs = list(&abl["runs"]);
-                ui.horizontal_wrapped(|ui| {
-                    for (i, _) in runs.iter().enumerate() {
-                        if ui
-                            .selectable_value(&mut self.trial, i, format!("Run {}", i + 1))
-                            .changed()
-                        {
-                            self.pose = 0
+                if !self.heatmap {
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, _) in runs.iter().enumerate() {
+                            if ui
+                                .selectable_value(&mut self.trial, i, format!("Run {}", i + 1))
+                                .changed()
+                            {
+                                self.pose = 0
+                            }
                         }
-                    }
-                });
+                    });
+                    pose_rows(ui, list(&runs[self.trial]["poses"]), &mut self.pose, Some("RMSD"));
+                }
                 let poses = list(&runs[self.trial]["poses"]);
-                pose_rows(ui, poses, &mut self.pose, Some("RMSD"));
                 ui.label(format!(
                     "Contact recall   {:.1}%",
                     num(&poses[self.pose]["recall"]) * 100.
                 ));
                 ui.checkbox(&mut self.v.overlay, "Overlay crystal ligand");
-                ui.checkbox(&mut self.stretch, "MMFF94 bond stretch");
-                if self.stretch {
+                if !self.heatmap {
+                    ui.checkbox(&mut self.stretch, "MMFF94 bond stretch");
+                }
+                if self.stretch && !self.heatmap {
                     small(ui,"Stretch penalty · teal 0, violet 1.5, red ≥3 kcal/mol. No binding free energy.");
                 }
-                ui.checkbox(&mut self.show_field, "Vina probe field");
-                if self.show_field {
+                if !self.heatmap {
+                    ui.checkbox(&mut self.show_field, "Vina probe field");
+                }
+                if self.show_field && !self.heatmap {
                     ui.checkbox(&mut self.iso, "3D isosurface");
                     ui.horizontal_wrapped(|ui|{for (k,s) in jobs::PROBES.iter().enumerate(){
             if ui.add_enabled(!self.jobs.busy(),egui::Button::new(*s)).clicked(){
@@ -623,10 +691,11 @@ impl App {
                 format!("{}{:?}", self.record, self.selected),
                 &m,
                 None,
+                None,
             );
             return;
         }
-        if self.system == 2 && self.show_field && !self.iso {
+        if self.system == 2 && !self.heatmap && self.show_field && !self.iso {
             if self.jobs.grid.len() != 55 * 55 * 55 {
                 ui.label("Select a probe to load its verified local map.");
                 return;
@@ -714,7 +783,7 @@ impl App {
                 center = vec3(&v["grid_center"]);
                 overlay = Some(Molecule::from(v, &v["reference"]));
                 self.v.field(
-                    if self.show_field && self.iso {
+                    if !self.heatmap && self.show_field && self.iso {
                         &self.jobs.grid
                     } else {
                         &[]
@@ -725,7 +794,7 @@ impl App {
                 );
                 let mut ligand =
                     Molecule::from(v, &v["runs"][self.trial]["poses"][self.pose]["xyz"]);
-                if self.stretch {
+                if self.stretch && !self.heatmap {
                     ligand.stretch = ligand.stretch_penalties(&v["bonds"])
                 }
                 ligand
@@ -749,13 +818,22 @@ impl App {
             }
         };
         self.v.toolbar(ui, focus.is_some());
+        let comparison = (self.heatmap && self.system <= 2).then(|| orientations::Comparison {
+            rows: orientations::rows(&self.d, self.system, EDITS[self.edit]),
+            selected: (self.trial, self.pose),
+            scope: self.scope,
+            cloud: self.density,
+            selected_visible: !self.density || self.show_selected,
+            opacity: self.cloud_opacity,
+        });
         let stamp = format!(
-            "{}/{}/{}/{}/{}",
+            "{}/{}/{}/{}/{}/{:?}",
             self.pose,
             self.edit,
             self.site,
             self.trial,
-            (self.stretch as u8) + 2 * (self.compare_parent as u8)
+            (self.stretch as u8) + 2 * (self.compare_parent as u8),
+            comparison.as_ref().map(|c| (c.scope, c.cloud, c.selected_visible))
         );
         self.v.render(
             ui,
@@ -767,6 +845,7 @@ impl App {
             stamp,
             &m,
             overlay.as_ref(),
+            comparison,
         );
     }
     fn properties(&mut self, ui: &mut Ui) {

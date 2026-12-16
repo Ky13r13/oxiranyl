@@ -1,7 +1,7 @@
 import {sarView,studySetup,sessionReview,carfilzomibView} from './research.js';
 import {renderWorksheet,worksheetCSV} from './stoichiometry.js';
 import {renderEvidence,evidenceMarkdown} from './lab.js';
-import {pocketView} from './pocket.js';
+import {pocketView,poseDensity} from './pocket.js';
 import {displayData,proteinModel} from './protein.js';
 
 const $ = id => document.getElementById(id);
@@ -171,7 +171,15 @@ export function studies(pause,modal,choice,currentCompound) {
         const latest=preview.runs.at(-1).poses[0];
         message('Live · '+preview.runs.length+' / '+preview.total+' searches complete. Latest score '+f(latest.score)+' kcal/mol. The first 3D view loads when the reference files are verified.');
       }
-      if(status.run&&report?.run!==status.run){
+      if(active==='docking'&&!status.run&&!running&&!report){
+        const saved=await (await get(path+'/snapshot')).json();
+        if(epoch!==token)return;
+        report={...saved,study:'docking',snapshot:true};
+        $('studyMeta').textContent='PDB 1IEP · Bundled poses · Imatinib redocking';
+        message(status.error||'');
+        dispose=docking(saved.results,saved.run,null,true);
+      }
+      if(status.run&&(report?.snapshot||report?.run!==status.run)){
         const data=await (await get(path+'/report')).json();
         if(epoch!==token)return;
         report=data;
@@ -302,18 +310,68 @@ export function bestTrial(runs,through){
   return best;
 }
 
-function docking(d,runId,receptorHash) {
+// Standard state 1 mol/L. Scores never enter the equilibrium calculation.
+export function bindingG(kdNM,kelvin){
+  if(!Number.isFinite(kdNM)||kdNM<=0||!Number.isFinite(kelvin)||kelvin<=0)return null;
+  return .00198720425864*kelvin*(Math.log(kdNM)-Math.log(1e9));
+}
+const thermalStops=[[0,[95,240,232]],[.25,[110,176,255]],[.5,[194,149,255]],[.75,[255,132,137]],[1,[255,209,101]]];
+export function poseScale(runs){
+  const scores=runs.flatMap(r=>r.poses.map(p=>p.score));
+  const low=Math.min(...scores),high=Math.max(...scores);
+  const channels=score=>rgb(high===low?0:(score-low)/(high-low),thermalStops);
+  return {low,high,channels,color:score=>cssColor(channels(score))};
+}
+export function includedPoses(runs,selected,mode,cloud=false){
+  if(mode==='single')return [selected];
+  if(mode==='leaders'){
+    const leaders=runs.map(r=>r.poses[0]);
+    return cloud||leaders.includes(selected)?leaders:[...leaders,selected];
+  }
+  return runs.flatMap(r=>r.poses);
+}
+export function poseOverlay(runs,selected,mode,scale){
+  const all=runs.flatMap(r=>r.poses);
+  const others=includedPoses(runs,selected,mode);
+  return {
+    color:scale.channels(selected.score),
+    traces:others.filter(p=>p!==selected).map(p=>({xyz:p.xyz,color:scale.channels(p.score)})),
+    // Hold the camera frame fixed when switching filters or inspecting an outlier.
+    points:all.flatMap(p=>p.xyz)
+  };
+}
+function orientationPanel(){
+  return `<section id="orientations" hidden>
+    <h2>Vina scores · kcal/mol</h2>
+    <p>Choose a pose to inspect it in 3D. Columns show rank within each run.</p>
+    <div id="poseMatrix"></div>
+    <div id="heatKey"><span></span><i></i><span></span></div>
+    <output id="scoreGap"></output>
+    <p>The lowest score only ranks sampled poses. Compare RMSD and contact recall to check crystal agreement.</p>
+    <div class="equilibrium"><h2>Binding free energy</h2>
+    <p>Independent example · ΔG° = RT ln(Kd / 1 M). The poses have no measured Kd.</p>
+    <label>Kd (nM)<input id="kdNM" type="number" min="0" step="any" value="100"></label>
+    <label>Temperature (K)<input id="kelvin" type="number" min="0" step="any" value="298.15"></label>
+    <output id="bindingG"></output></div></section>`;
+}
+function docking(d,runId,receptorHash,snapshot=false) {
   $('results').innerHTML='<div class="studyGrid"><section class="panel plot">'+
-    '<div class="plotHead"><div class="tabs"><button id="view3d" class="active">3D pocket</button><button id="field">Affinity field</button><button id="stretch">Bond stretch</button></div>'+
+    '<div class="plotHead"><div class="tabs"><button id="view3d" class="active">3D pocket</button><button id="thermal">Pose heatmap</button><button id="field">Affinity field</button><button id="stretch">Bond stretch</button></div>'+
     '<select aria-label="Probe type" id="probe"></select>'+
     '<select aria-label="Bond projection" id="projection" hidden><option value="auto">Separate atoms</option><option value="yz">Original YZ plane</option></select></div>'+
+    '<div id="overlayTools" hidden><label>View <select id="poseStyle"><option value="cloud">Density cloud</option><option value="sticks">Pose sticks</option></select></label>'+
+    '<label>Show <select id="poseScope"><option value="all">All poses</option><option value="leaders">Run leaders + selection</option><option value="single">Selection only</option></select></label>'+
+    '<span id="overlayCount" role="status"></span>'+
+    '<label><input type="checkbox" id="heatPocket" checked> Pocket</label><label><input type="checkbox" id="heatCrystal"> Crystal ligand</label>'+
+    '<label id="selectedLabel"><input type="checkbox" id="heatSelected" checked> Selected pose</label>'+
+    '<label id="cloudLabel">Opacity <input type="range" id="cloudOpacity" min="0" max="100" value="58"></label></div>'+
     '<div id="pocketPanel"></div><div id="pocketLegend"></div>'+
     '<div class="mapFrame" id="flatPanel"><canvas id="map" tabindex="0" width="1000" height="1000" aria-label="Vina field in the YZ plane. Arrow keys select grid points."></canvas>'+
     '</div>'+
     '<div id="scale"></div><div class="mapControls" id="mapOptions"><div id="sliceBar"><label for="slice">X slice</label><input id="slice" type="range" min="0" max="54" value="27"><output id="sliceOut"></output></div>'+
     '<label><input type="checkbox" id="contours" checked>Contours</label><label><input type="checkbox" id="poseVisible" checked><span class="poseKey">Pose</span></label><label><input type="checkbox" id="native" checked><span class="refKey">Reference</span></label></div></section>'+
     '<div class="panel readout"><div class="controls">'+input('Search / seed','trial')+input('Pose','pose')+'</div>'+
-    '<div id="measures" class="metrics"></div><div id="trialPlayer"><div class="trialLine"><button id="playTrials">Play trials</button><span id="trialStep"></span><button id="bestTrial">Best so far</button></div><div id="steps"></div><div id="trialBest"></div></div><div id="pocketSettings"></div><div id="model"></div></div></div>'+
+    '<div id="measures" class="metrics"></div>'+orientationPanel()+'<div id="trialPlayer"><div class="trialLine"><button id="playTrials">Play trials</button><span id="trialStep"></span><button id="bestTrial">Best so far</button></div><div id="steps"></div><div id="trialBest"></div></div><div id="pocketSettings"></div><div id="model"></div></div></div>'+
     '<p class="caption"><strong>Figure 1.</strong> <span id="dockCaption"></span></p>'+
     '<details class="studyTable"><summary>Redocking trials and recovery criteria</summary><p id="signal"></p><div id="runTable"></div>'+
     '<p>RMSD compares the 37 ligand heavy atoms with the crystal structure, accounting for symmetry without refitting. Recall counts reference contacts recovered within 4 Å. Each row reports the top pose and the lowest RMSD among all returned poses. The receptor was rigid and the search started from the bound conformation in a known pocket.</p></details>';
@@ -322,8 +380,45 @@ function docking(d,runId,receptorHash) {
     clearInterval(playing);playing=null;
     $('playTrials').textContent='Play trials';
   }
+  let thermal=snapshot,scale;
+  if(snapshot){
+    for(const id of ['view3d','field','stretch'])$(id).hidden=true;
+  }
+  function equilibrium(){
+    const g=bindingG($('kdNM').valueAsNumber,$('kelvin').valueAsNumber);
+    $('bindingG').textContent=Number.isFinite(g)?'ΔG°  '+g.toFixed(3)+' kcal/mol':'Enter positive, finite values.';
+  }
+  $('kdNM').oninput=$('kelvin').oninput=equilibrium;
+  equilibrium();
   function setRuns(next){
     runs=next;
+    scale=poseScale(runs);
+    const key=$('heatKey');
+    key.firstElementChild.textContent=scale.low.toFixed(3);
+    key.lastElementChild.textContent=scale.high.toFixed(3);
+    key.querySelector('i').style.background=scale.low===scale.high?scale.color(scale.low):
+      'linear-gradient(90deg,'+thermalStops.map(([,c])=>cssColor(c)).join(',')+')';
+    const matrix=$('poseMatrix'),cols=Math.max(...runs.map(r=>r.poses.length));
+    matrix.style.gridTemplateColumns='auto repeat('+cols+',minmax(48px,1fr))';
+    matrix.replaceChildren();
+    function label(text){
+      const el=document.createElement('span');el.textContent=text;matrix.append(el);
+    }
+    label('Run');
+    for(let j=1;j<=cols;j++)label('#'+j);
+    runs.forEach((r,i)=>{
+      label(i+1);
+      r.poses.forEach((p,j)=>{
+        const b=document.createElement('button');
+        b.textContent=p.score.toFixed(2);
+        b.style.background=scale.color(p.score);
+        b.title='Run '+(i+1)+', rank '+(j+1)+', '+p.score+' kcal/mol, RMSD '+f(p.rmsd)+' Å';
+        b.setAttribute('aria-label',b.title);
+        b.onclick=()=>{stop();$('trial').value=i;through=live?runs.length-1:i;trial(j)};
+        matrix.append(b);
+      });
+      for(let j=r.poses.length;j<cols;j++)label('–');
+    });
     options('trial',runs.map((r,i)=>['E'+r.effort+'  /  '+r.seed,i]));
     $('steps').replaceChildren(...runs.map((r,i)=>{
       const b=document.createElement('button');
@@ -358,7 +453,7 @@ function docking(d,runId,receptorHash) {
   };
   setRuns(runs);
   const names={C_H:'Hydrophobic carbon',C_P:'Polar carbon',N_A:'Nitrogen acceptor',N_D:'Nitrogen donor',O_A:'Oxygen acceptor'};
-  options('probe',d.probes.map(k=>[names[k],k]));
+  options('probe',(d.probes||[]).map(k=>[names[k],k]));
   $('runTable').innerHTML=table(['Search effort','Seed','Modes','Score (kcal/mol)','Top RMSD','Best RMSD','Recall','Pairs <2 Å'],
     d.runs.map(r=>[r.effort,r.seed,r.poses.length,f(r.poses[0].score),f(r.poses[0].rmsd)+' Å',f(r.best_rmsd)+' Å',
       percent(r.poses[0].recall),r.poses[0].close_pairs]));
@@ -377,7 +472,7 @@ function docking(d,runId,receptorHash) {
   const atom=i=>d.atoms[i]+(i+1);
   let sliceImage=null,fieldStatus='Loading field…',in3D=true;
   const pocket=pocketView(d,runId,$('pocketPanel'),$('pocketSettings'),$('pocketLegend'),
-    {probe:$('probe'),caption:$('dockCaption'),receptorHash,penalty:lengths,fieldStops,stretchStops,rgb,legendPosition,colorTable});
+    {probe:$('probe'),caption:$('dockCaption'),receptorHash,snapshot,penalty:lengths,fieldStops,stretchStops,rgb,legendPosition,colorTable});
   function plane(){
     sliceImage=null;
     if(!grid)return;
@@ -389,8 +484,35 @@ function docking(d,runId,receptorHash) {
     layer.getContext('2d').putImageData(new ImageData(pixels,size,size),0,0);
     sliceImage=layer;
   }
+  let cachedVolume;
+  for(const id of ['poseScope','poseStyle','heatCrystal','heatSelected','heatPocket'])$(id).onchange=()=>renderMap();
+  $('cloudOpacity').oninput=()=>renderMap();
   function renderMap(){
-    if(in3D){pocket.show(pose,grid,fieldStatus);return}
+    if(in3D){
+      const layer=thermal?poseOverlay(runs,pose,$('poseScope').value,scale):null;
+      if(layer){
+        layer.crystal=$('heatCrystal').checked;
+        layer.pocket=$('heatPocket').checked;
+        const cloud=$('poseStyle').value==='cloud';
+        $('poseScope').options[1].textContent=cloud?'Run leaders':'Run leaders + selection';
+        $('cloudLabel').hidden=$('selectedLabel').hidden=!cloud;
+        layer.showSelected=!cloud||$('heatSelected').checked;
+        let count=layer.traces.length+1,extra=cloud?'':' · Thick sticks show selection';
+        if(cloud){
+          const poses=includedPoses(runs,pose,$('poseScope').value,true);
+          count=poses.length;
+          if(!poses.includes(pose))extra=' · Selection outside cloud';
+          if(cachedVolume?.scale!==scale||cachedVolume.poses.length!==poses.length||
+              poses.some((p,i)=>p!==cachedVolume.poses[i])){
+            cachedVolume={scale,poses,volume:poseDensity(poses,scale)};
+          }
+          layer.volume=cachedVolume.volume;
+          layer.opacity=+$('cloudOpacity').value/100;
+        }
+        $('overlayCount').textContent=count+(count===1?' pose':' poses')+extra;
+      }
+      pocket.show(pose,grid,fieldStatus,layer);return;
+    }
     ctx.clearRect(0,0,1000,1000);
     if(!bondMode&&sliceImage)ctx.drawImage(sliceImage,0,0,1000,1000);
     ctx.lineCap='round';
@@ -504,15 +626,26 @@ function docking(d,runId,receptorHash) {
     renderMap();
   }
   function redraw(){
+    $('orientations').hidden=!thermal;
+    $('overlayTools').hidden=!thermal;
+    $('trialPlayer').hidden=thermal;
+    $('thermal').classList.toggle('active',thermal);
+    $('thermal').setAttribute('aria-pressed',String(thermal));
+    if(thermal){
+      const buttons=$('poseMatrix').querySelectorAll('button');
+      runs.flatMap(r=>r.poses).forEach((p,i)=>buttons[i].setAttribute('aria-pressed',String(p===pose)));
+      $('scoreGap').textContent='+'+(pose.score-scale.low).toFixed(3)+' kcal/mol above minimum · '+percent(pose.recall)+' recall';
+    }
     $('flatPanel').hidden=$('scale').hidden=$('model').hidden=in3D;
     $('pocketPanel').hidden=$('pocketSettings').hidden=$('pocketLegend').hidden=!in3D;
+    $('pocketSettings').hidden=!in3D||thermal;
     $('mapOptions').hidden=bondMode||in3D;
     $('probe').hidden=bondMode;
     $('projection').hidden=!bondMode;
     canvas.classList.toggle('bondMap',bondMode);
     $('scale').innerHTML=legend(bondMode);
-    $('view3d').setAttribute('aria-pressed',String(in3D));
-    $('view3d').classList.toggle('active',in3D);
+    $('view3d').setAttribute('aria-pressed',String(in3D&&!thermal));
+    $('view3d').classList.toggle('active',in3D&&!thermal);
     $('field').setAttribute('aria-pressed',String(!bondMode&&!in3D));
     $('stretch').setAttribute('aria-pressed',String(bondMode));
     $('field').classList.toggle('active',!bondMode&&!in3D);$('stretch').classList.toggle('active',bondMode);
@@ -544,8 +677,9 @@ function docking(d,runId,receptorHash) {
     separated=separatedView(pose.xyz);
     redraw();
   }
-  function trial(){
-    options('pose',runs[+$('trial').value].poses.map(p=>['Rank '+p.rank,p.rank-1]));choose();
+  function trial(rank=0){
+    options('pose',runs[+$('trial').value].poses.map(p=>['Rank '+p.rank,p.rank-1]));
+    $('pose').value=rank;choose();
   }
   const clamp=x=>Math.min(N-1,Math.max(0,x));
   canvas.onpointermove=e=>{
@@ -576,9 +710,12 @@ function docking(d,runId,receptorHash) {
   };
   $('trial').onchange=()=>{stop();step(+$('trial').value)};
   $('pose').onchange=()=>{stop();choose()};
-  $('view3d').onclick=()=>{in3D=true;bondMode=false;redraw()};
-  $('field').onclick=()=>{in3D=false;bondMode=false;plane();redraw()};
-  $('stretch').onclick=()=>{in3D=false;bondMode=true;redraw()};
+  for(const id of ['view3d','thermal','field','stretch'])$(id).onclick=()=>{
+    thermal=id==='thermal';in3D=thermal||id==='view3d';bondMode=id==='stretch';
+    if(thermal)stop();
+    if(id==='field')plane();
+    redraw();
+  };
   $('projection').onchange=()=>stretchPlot();
   let frame;
   $('slice').oninput=$('contours').onchange=()=>{
@@ -587,7 +724,8 @@ function docking(d,runId,receptorHash) {
   };
   $('poseVisible').onchange=renderMap;
   $('native').onchange=renderMap;$('probe').onchange=loadGrid;
-  trial();loadGrid();
+  trial();
+  if(!snapshot)loadGrid();
   const cleanup=()=>{stop();cancelAnimationFrame(frame);pocket.destroy()};
   cleanup.preview=preview=>{
     if(!preview&&!live)return;

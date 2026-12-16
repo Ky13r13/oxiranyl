@@ -15,6 +15,12 @@ The checkout includes the compiled CUDA PTX and shader source. No system CUDA to
 
 ## Daily use
 
+Choose **Docking → Imatinib → Pose heatmap → Density cloud** for a thermal overlay of the saved poses. Drag to rotate, scroll to zoom and adjust **Opacity**. Use **Surface** for the pocket cutaway or **Ligand only** to remove the protein. Toggle **Selected pose** to see the cloud alone and **Overlay crystal ligand** for the pink reference. Select a cell to compare a pose with the cloud. Switch to **Pose sticks** for individual orientations.
+
+**All poses** uses every displayed result. In cloud mode **Run leaders** uses rank one from each imatinib run, independent of selection. In stick mode a lower-ranked selection is also drawn. **Selection only** isolates the current pose. Each system uses its own score scale across filters. CP-17 compares saved search leaders for the active variant. Carfilzomib compares ranks within a single search.
+
+Both viewers use the nearest ligand atom of each pose at each grid point. A Gaussian display kernel with σ = 0.8 Å and a 2.4 Å cutoff weights each pose once. The cloud uses the weighted mean of the saved Vina scores for color and the sum of weights divided by pose count for opacity along the viewing ray. Cyan indicates lower scores, gold higher. The camera cutaway and foreground sticks prioritize legibility. Inspect from several angles. Overlap depends on sampling and smoothing and cannot establish binding probability, free energy or a unique optimum.
+
 - **Docking** opens CP-17 in the Tv20S β5 pocket. Select a seed, show the deposited reference, or expand **Edit molecule**. An accepted terminal edit loads saved results. **Original CP-17** uses the parent pose with the same search seed.
 - Choose **Carfilzomib** to inspect all five saved poses and distance guides to the reacted threonine positions. **CP-17 · Experimental** displays the four 8P0T sites. Violet solid bonds belong to X5C. Predicted carfilzomib distances use dashed guides. Neither the GPU nor the viewer performs covalent docking.
 - Drag to rotate, right-drag or Shift-drag to pan, scroll to zoom and double-click to reset the camera. **Assembly** fits the entire model. **Pocket** returns to the binding site. **Ribbons** uses the saved helix and sheet annotations. The ligand is drawn in front for readability. This depth convention can hide steric overlap.

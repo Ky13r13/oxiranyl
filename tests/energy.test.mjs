@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {energy, fieldPlane, fieldPixels, legendPosition, rgb, separatedView} from '../chemflow/web/studies.js';
+import {bindingG, poseScale, poseOverlay, energy, fieldPlane, fieldPixels, legendPosition, rgb, separatedView} from '../chemflow/web/studies.js';
 
 test('rotated view resolves end-on bonds without changing the input coordinates', () => {
   const points=[[0,0,0],[1,0,0],[1,2,0],[0,1,3]];
@@ -59,4 +59,39 @@ test('MMFF94 stretch vanishes at equilibrium and penalizes compression more', ()
   assert.ok(Math.abs(energy(k,.1)-.5*143.9325*4*.01*(1-.2+7/300))<1e-12);
   assert.ok(energy(k,-.1)>energy(k,.1));
   assert.equal(energy(k*2,.1),2*energy(k,.1));
+});
+
+test('equilibrium uses nM, natural log and a 1 M standard state',()=>{
+  assert.equal(bindingG(1e9,298.15),0);
+  assert.ok(Math.abs(bindingG(1e8,298.15)+1.36425)<.0001);
+  assert.ok(Math.abs(bindingG(100,298.15)-7*bindingG(1e8,298.15))<1e-10);
+  for(const bad of [0,-1,Infinity,NaN]){
+    assert.equal(bindingG(bad,298.15),null);
+    assert.equal(bindingG(100,bad),null);
+  }
+});
+
+test('one thermal scale covers uneven runs, ties and a constant score',()=>{
+  const runs=[{poses:[{score:-8}]},{poses:[{score:-10},{score:-6}]}];
+  const {low,high,color}=poseScale(runs);
+  assert.deepEqual([low,high],[-10,-6]);
+  assert.equal(color(-10),'rgb(95,240,232)');
+  assert.equal(color(-8),'rgb(194,149,255)');
+  assert.equal(color(-6),'rgb(255,209,101)');
+  assert.equal(poseScale([runs[0],runs[0]]).color(-8),color(low));
+});
+
+test('3D overlays preserve coordinates, selection and the full heatmap scale',()=>{
+  const a={score:-10,xyz:[[0,0,0]]},b={score:-6,xyz:[[1,0,4]]},c={score:-9,xyz:[[2,0,2]]};
+  const runs=[{poses:[a,b]},{poses:[c]}],scale=poseScale(runs);
+  const all=poseOverlay(runs,a,'all',scale);
+  assert.deepEqual(all.color,[95,240,232]);
+  assert.equal(all.traces.length,2);
+  assert.equal(all.traces[0].xyz,b.xyz);
+  assert.deepEqual(all.traces[0].color,[255,209,101]);
+  assert.deepEqual(poseOverlay(runs,a,'leaders',scale).traces,[all.traces[1]]);
+  assert.deepEqual(poseOverlay(runs,b,'leaders',scale).traces.map(t=>t.xyz),[a.xyz,c.xyz]);
+  const single=poseOverlay(runs,b,'single',scale);
+  assert.deepEqual(single.traces,[]);
+  assert.deepEqual(single.points,all.points);
 });

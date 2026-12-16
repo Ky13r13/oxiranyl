@@ -15,6 +15,8 @@ pub struct Draw {
 }
 pub struct Renderer {
     pipeline: w::RenderPipeline,
+    volume_pipeline: w::RenderPipeline,
+    queue: w::Queue,
     camera: w::Buffer,
     bindings: w::BindGroup,
     device: w::Device,
@@ -33,6 +35,41 @@ impl Renderer {
        primitive:Default::default(),depth_stencil:Some(w::DepthStencilState{format:w::TextureFormat::Depth24Plus,
            depth_write_enabled:true,depth_compare:w::CompareFunction::Less,stencil:Default::default(),bias:Default::default()}),
        multisample:w::MultisampleState{count:4,..Default::default()},multiview:None,cache:None});
+        let volume_shader = d.create_shader_module(w::include_wgsl!("density.wgsl"));
+        let volume_pipeline = d.create_render_pipeline(&w::RenderPipelineDescriptor {
+            label: Some("Pose density"),
+            layout: None,
+            vertex: w::VertexState {
+                module: &volume_shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(w::FragmentState {
+                module: &volume_shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(w::ColorTargetState {
+                    format: state.target_format,
+                    blend: Some(w::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: w::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(w::DepthStencilState {
+                format: w::TextureFormat::Depth24Plus,
+                depth_write_enabled: false,
+                depth_compare: w::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: w::MultisampleState {
+                count: 4,
+                ..Default::default()
+            },
+            multiview: None,
+            cache: None,
+        });
         let camera = d.create_buffer(&w::BufferDescriptor {
             label: Some("Camera"),
             size: 112,
@@ -49,9 +86,68 @@ impl Renderer {
         });
         Arc::new(Self {
             pipeline,
+            volume_pipeline,
+            queue: state.queue.clone(),
             camera,
             bindings,
             device: d.clone(),
+        })
+    }
+    pub fn upload_volume(&self, v: &crate::density::Volume) -> w::BindGroup {
+        let n = v.n as u32;
+        let texture = self.device.create_texture_with_data(
+            &self.queue,
+            &w::TextureDescriptor {
+                label: Some("Pose occupancy and score"),
+                size: w::Extent3d {
+                    width: n,
+                    height: n,
+                    depth_or_array_layers: n,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: w::TextureDimension::D3,
+                format: w::TextureFormat::Rgba8Unorm,
+                usage: w::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            w::util::TextureDataOrder::LayerMajor,
+            &v.texels(),
+        );
+        let view = texture.create_view(&Default::default());
+        let sampler = self.device.create_sampler(&w::SamplerDescriptor {
+            min_filter: w::FilterMode::Linear,
+            mag_filter: w::FilterMode::Linear,
+            ..Default::default()
+        });
+        let bounds = self
+            .device
+            .create_buffer_init(&w::util::BufferInitDescriptor {
+                label: Some("Pose grid bounds"),
+                contents: bytemuck::bytes_of(&v.center.extend(v.side).to_array()),
+                usage: w::BufferUsages::UNIFORM,
+            });
+        self.device.create_bind_group(&w::BindGroupDescriptor {
+            label: Some("Pose volume"),
+            layout: &self.volume_pipeline.get_bind_group_layout(0),
+            entries: &[
+                w::BindGroupEntry {
+                    binding: 0,
+                    resource: self.camera.as_entire_binding(),
+                },
+                w::BindGroupEntry {
+                    binding: 1,
+                    resource: bounds.as_entire_binding(),
+                },
+                w::BindGroupEntry {
+                    binding: 2,
+                    resource: w::BindingResource::TextureView(&view),
+                },
+                w::BindGroupEntry {
+                    binding: 3,
+                    resource: w::BindingResource::Sampler(&sampler),
+                },
+            ],
         })
     }
     pub fn upload(&self, m: &Mesh) -> Option<Draw> {
@@ -97,6 +193,8 @@ impl Camera {
         ui: &mut egui::Ui,
         renderer: &Arc<Renderer>,
         draws: Vec<Draw>,
+        volume: Option<w::BindGroup>,
+        opacity: f32,
         center: Vec3,
         extent: f32,
         clip: bool,
@@ -133,12 +231,18 @@ impl Camera {
             2. * self.pan.x / w,
             -2. * self.pan.y / h,
         ];
-        uniform[6] = [if clip { self.clip } else { 1e6 }, self.strength, 0., 0.];
+        uniform[6] = [
+            if clip { self.clip } else { 1e6 },
+            self.strength,
+            opacity,
+            0.,
+        ];
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,
             Frame {
                 renderer: renderer.clone(),
                 draws,
+                volume,
                 uniform,
             },
         ));
@@ -148,6 +252,7 @@ impl Camera {
 struct Frame {
     renderer: Arc<Renderer>,
     draws: Vec<Draw>,
+    volume: Option<w::BindGroup>,
     uniform: [[f32; 4]; 7],
 }
 impl CallbackTrait for Frame {
@@ -174,6 +279,11 @@ impl CallbackTrait for Frame {
             p.set_vertex_buffer(0, d.vertex.slice(..));
             p.set_index_buffer(d.index.slice(..), w::IndexFormat::Uint32);
             p.draw_indexed(0..d.count, 0, 0..1);
+        }
+        if let Some(volume) = &self.volume {
+            p.set_pipeline(&self.renderer.volume_pipeline);
+            p.set_bind_group(0, volume, &[]);
+            p.draw(0..3, 0..1);
         }
     }
 }
