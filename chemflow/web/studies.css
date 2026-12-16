@@ -394,5 +394,18 @@ body:has(.expanded3d){overflow:hidden}
 .customOutput .assayTop{margin:0}
 .customOutput>div+div:not(:empty){margin-top:16px}
 #study:has(.researchGrid) footer{display:none}
+.researchGrid.cfz{grid-template-columns:minmax(0,1fr) minmax(324px,368px)}
+#study .cfz .studyTable{margin:0;padding:8px 20px}
+#study .cfz .tabs{display:flex;height:42px;gap:20px}
+#study .cfz :is(th,td){text-align:right;padding:10px 8px;white-space:nowrap}
+#study .cfz :is(th,td):first-child{text-align:left}
+#study .cfz td button{color:var(--accent);padding:8px 0;min-width:58px;text-align:left}
+#study .cfz td:has(button){padding-block:0}
+#study .cfz tr:has([aria-pressed=true]){background:#f0f5fb;font-weight:600}
+#study .cfz .scroll{margin-bottom:12px}
+#study .cfz [role=status]{background:var(--bg);border-radius:10px;padding:12px;color:var(--ink);font-variant-numeric:tabular-nums}
+#study .cfz .customOutput>p{margin-top:8px}
+#study .cfz canvas{height:clamp(340px,54vh,700px)}
+@media(max-width:850px){.researchGrid.cfz{grid-template-columns:minmax(0,1fr)}#study .cfz canvas{height:42vh}}
 @media(max-width:850px){.researchStats{grid-template-columns:1fr 1fr}.researchGrid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:580px){header nav{grid-template-columns:1fr 1fr 1.35fr}.researchStats{padding:15px;gap:16px 6px}#study .actions{gap:6px}#study .actions .btn{padding:0 7px}}

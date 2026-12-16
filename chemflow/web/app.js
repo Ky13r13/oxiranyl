@@ -400,7 +400,7 @@ $('guide').onclick=()=>{
     ['Laboratory properties','Open Properties and calculate or try benzoic acid. Filter solubility by solvent and temperature. Expand a source for measurement details. The library compares exact structures and leaves missing data unfilled.'],
     ['Stoichiometry','Save as ChemDraw CDXML or MDL RXN, or paste reaction SMILES. Review the structures and roles, choose a step, then add it to the worksheet. Confirm ratios, scale, physical form and purity. Export CSV before reload.'],
     ['Custom studies','Choose New study from Docking, SAR or BBB. Preview a protein by selecting a preset or a fitted PDB or mmCIF model. Docking requires a separately reviewed rigid PDBQT and box. BBB uses one ligand. SAR requires comparable measured outcomes. Export before leaving.'],
-    ['Choose a system','Docking opens Tv20S β5. Compare the three CP-17 searches with 8P0T. Edit molecule previews single tail changes. Accept loads the saved searches. Use the site menu for experimental copies or the system menu for imatinib.'],
+    ['Choose a system','Docking opens Tv20S β5. Compare the three CP-17 searches with 8P0T. Edit molecule previews single tail changes. Accept loads the saved searches. Use the system menu for imatinib or carfilzomib. In the carfilzomib study, switch between pose distances and the deposited CP-17 adduct.'],
     ['Read the binding pocket','Drag to rotate, Shift-drag to pan and scroll to zoom. Select a residue for the closest heavy-atom pair. Distances alone do not assign hydrogen bonds. Use Visibility to isolate a residue, hide the ligand or reset.'],
     ['Compare 1IEP poses','Choose a trial and pose. Turn on Crystal overlay and try Rank 2. Pink shows the experimental reference. Smaller RMSD means closer agreement. More negative Vina scores favor a pose under this model. Check missing and additional contacts separately.'],
     ['Watch trials','Play trials steps through the saved top poses in execution order. A rerun updates after each completed search. These frames are separate outcomes, never a physical trajectory. The best score may be reached early.'],
@@ -432,9 +432,9 @@ $('settings').onclick=()=>{
 const initialStudy=location.hash.slice(1)||'tv20s';
 window.addEventListener('hashchange',()=>{
   const study=location.hash.slice(1);
-  if(['docking','bbb','tv20s','sar','custom','validation','stoichiometry'].includes(study))pilot.open(study);
+  if(['docking','bbb','tv20s','carfilzomib','sar','custom','validation','stoichiometry'].includes(study))pilot.open(study);
   else if(!study)$('workspace').click();
 });
 load('Aster-01.mol').then(()=>{
-  if(['docking','bbb','tv20s','sar','custom','validation','stoichiometry'].includes(initialStudy))pilot.open(initialStudy);
+  if(['docking','bbb','tv20s','carfilzomib','sar','custom','validation','stoichiometry'].includes(initialStudy))pilot.open(initialStudy);
 });

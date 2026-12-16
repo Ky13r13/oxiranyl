@@ -14,6 +14,18 @@ Miyamoto et al. used AutoDock-GPU with a modified receptor and visual pose selec
 
 [8P0T](https://www.rcsb.org/structure/8P0T) · [Miyamoto et al.](https://doi.org/10.1128/aac.00893-25) · [Silhan et al.](https://doi.org/10.1038/s41467-024-53022-w)
 
+## Tv20S · carfilzomib
+
+**Covalent pose unverified** · 11.96 Å top pose · ketone C to O47
+
+The five poses came from one noncovalent Vina search. The top score was −9.182 kcal/mol. Pose 2 places the epoxide β carbon just 0.26 Å from the reference nitrogen, a severe overlap.
+
+8P0T contains reacted CP-17. Removing X5C removed catalytic Thr1. We measured distances to its deposited O47 and N53 after ranking. The CP-17 six-membered ring and a seven-membered ring reported for other epoxyketones are distinct models. No carfilzomib product, reaction energy or binding affinity was computed.
+
+Figure 7b reports Tv20S β5 inhibition by carfilzomib with IC₅₀ of 78.4 ± 17.3 nM. This assay cannot validate a pose. The separate CP-17 control failed pose recovery.
+
+[PubChem](https://pubchem.ncbi.nlm.nih.gov/compound/11556711) · [8P0T](https://www.rcsb.org/structure/8P0T) · [Tv20S assay](https://pmc.ncbi.nlm.nih.gov/articles/PMC11590128/) · [Schrader et al.](https://doi.org/10.1126/science.aaf8993)
+
 ## ABL · imatinib
 
 **Control passed** · 6 of 6 top poses recovered
@@ -100,4 +112,4 @@ For a custom study, verify the fitted coordinates, omitted components, receptor 
 
 ## Evidence record
 
-SAR input 49e87293f3ec · Protocol 0bb2ab041ca4 · 1IEP run 20261215T223350066469Z · BBB run 20261215T211200621528Z · Tv20S run tv-run-3 · Library dc5a47f97150. Recheck with python -m benchmarks.check_evidence and node --test tests/*.test.mjs using the pinned public inputs.
+SAR input 49e87293f3ec · Protocol 0bb2ab041ca4 · 1IEP run 20261215T223350066469Z · BBB run 20261215T211200621528Z · Tv20S runs tv-run-3 and cfz-1 · Library dc5a47f97150. Recheck with python -m benchmarks.check_evidence and node --test tests/*.test.mjs using the pinned public inputs.

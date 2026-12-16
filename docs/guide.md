@@ -1,6 +1,13 @@
 # Oxiranyl guide
 
-Open **Oxiranyl.cmd** in the project directory and leave its terminal open. The browser starts on **Docking**. The system menu above the title switches between the Tv20S study and the imatinib control. The **Guide** button gives a shorter walkthrough offline.
+Open **Oxiranyl.cmd** in the project directory and leave its terminal open. The browser starts on **Docking**. The system menu above the title offers two Tv20S studies and an imatinib control. The **Guide** button gives a shorter walkthrough offline.
+
+## Inspect carfilzomib and covalent bonds
+
+1. Choose **Docking → Carfilzomib · Tv20S · 8P0T** from the system menu. Select any pose in the table. The ligand appears in front of the protein cutaway for readability. Drag to rotate, scroll to zoom or choose **Ligand only** to hide the protein.
+2. Violet dashes measure distances from carfilzomib to two teal reference positions in the reacted CP-17 structure. **Pose 2** shows a severe overlap. The Vina run omitted catalytic Thr1. A small distance alone cannot establish covalent binding.
+3. Switch to **CP-17 adduct** and choose **Thr1 close-up** to see the two solid violet bonds within the deposited X5C component. **Reset view** returns to the pocket. Switching back to **Carfilzomib** preserves the camera and pose selection.
+4. **Export results** saves the five poses, atom assignments, distances, experimental site and run metadata. See **Validation** and the [study record](carfilzomib.md) for limitations and the separate inhibition assay.
 
 ## Start with CP-17 in Tv20S
 

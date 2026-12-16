@@ -1,4 +1,4 @@
-import {sarView,studySetup,sessionReview} from './research.js';
+import {sarView,studySetup,sessionReview,carfilzomibView} from './research.js';
 import {renderWorksheet,worksheetCSV} from './stoichiometry.js';
 import {renderEvidence,evidenceMarkdown} from './lab.js';
 import {pocketView} from './pocket.js';
@@ -7,7 +7,7 @@ import {displayData,proteinModel} from './protein.js';
 const $ = id => document.getElementById(id);
 const f = (x,n=3) => Number(x).toFixed(n);
 const percent = x => f(100*x,1)+'%';
-const labels = {sar:'Structure–activity relationships',custom:'New study',stoichiometry:'Stoichiometry',validation:'Validation',tv20s:'CP-17 in the Tv20S proteasome',docking:'Imatinib in the ABL kinase pocket',bbb:'Blood–brain barrier classification'};
+const labels = {carfilzomib:'Carfilzomib in the Tv20S proteasome',sar:'Structure–activity relationships',custom:'New study',stoichiometry:'Stoichiometry',validation:'Validation',tv20s:'CP-17 in the Tv20S proteasome',docking:'Imatinib in the ABL kinase pocket',bbb:'Blood–brain barrier classification'};
 // Each interval interpolates in sRGB. The field legend expands the favorable
 // range separately so that the zero crossing is visible on small screens.
 const fieldStops=[[-1.2,[206,255,222]],[-.86,[72,254,209]],[-.5,[8,185,190]],[-.18,[6,98,140]],[0,[10,25,49]],[1,[27,33,72]],[3,[62,51,119]],[6,[116,65,143]],[10,[179,72,124]],[15,[235,100,94]],[21,[255,163,96]],[30,[255,233,159]]];
@@ -194,8 +194,8 @@ export function studies(pause,modal,choice,currentCompound) {
   function open(id,kind='dock') {
     pause();clearTimeout(poll);active=id;report=null;
     $('inspector').hidden=true;$('study').hidden=false;$('settings').hidden=true;
-    const tv=id==='tv20s',special=['sar','custom'].includes(id);
-    $('newStudy').hidden=!['tv20s','docking','bbb','sar'].includes(id);
+    const tv=id==='tv20s'||id==='carfilzomib',special=['sar','custom'].includes(id);
+    $('newStudy').hidden=!['tv20s','carfilzomib','docking','bbb','sar'].includes(id);
     $('systemChoice').hidden=special||['bbb','validation','stoichiometry'].includes(id);
     $('systemChoice').value=id;
     $('studyRun').hidden=special||tv||id==='validation'||id==='stoichiometry';
@@ -236,6 +236,19 @@ export function studies(pause,modal,choice,currentCompound) {
       $('studyMeta').textContent='Evidence snapshot · 15 December 2026 · Independent review pending';
       $('studySave').disabled=false;
       renderEvidence($('results'));sessionReview($('results'),recent);return;
+    }
+    if(id==='carfilzomib'){
+      const token=++epoch;
+      Promise.all([get('/tv20s.json').then(r=>r.json()),displayData()]).then(([tvData,display])=>{
+        if(epoch!==token)return;
+        const study=carfilzomibView($('results'),tvData,display['8p0t']);
+        dispose=study.close;
+        report={study:id,run:'cfz-1',results:study.results};
+        $('studyMeta').textContent='Trichomonas vaginalis · β5 · 8P0T · Exploratory noncovalent docking';
+        $('studySave').disabled=false;
+        message('');
+      }).catch(e=>{if(epoch===token)message('Study unavailable. '+e.message)});
+      return;
     }
     if(tv){
       const token=++epoch;
