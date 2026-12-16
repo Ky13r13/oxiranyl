@@ -16,6 +16,7 @@ let next=false,viewer,volume,renderer=0,initialView;
 const systemDark=window.matchMedia("(prefers-color-scheme: dark)");
 function applyAppearance(mode){
  $("appearance").value=mode;
+ window.webkit?.messageHandlers?.appearance?.postMessage(mode);
  const dark=mode==="dark"||(mode==="system"&&systemDark.matches);
  document.documentElement.dataset.theme=dark?"dark":"light";
  if(viewer){viewer.setBackgroundColor(sceneBackground());viewer.render()}
@@ -302,11 +303,12 @@ async function poll(){
 async function init(){
  await refresh();
  applyAppearance(prefs.appearance);
+ $("settings").hidden=!!window.webkit?.messageHandlers?.appearance;
  systemDark.addEventListener("change",()=>applyAppearance(prefs.appearance));
  window.addEventListener("focus",()=>refresh().then(()=>applyAppearance(prefs.appearance)).catch(fail));
  $("appearance").onchange=async()=>{
   try{await prefer("appearance",$("appearance").value);applyAppearance(prefs.appearance)}
-  catch(e){applyAppearance(prefs.appearance);fail(e)}
+  catch(e){applyAppearance(prefs.appearance);$("settingsError").textContent=e.message}
  };
  document.querySelector("nav").append(...tabs.map((name,i)=>action(name,()=>showTab(i))));
  for(const ext of ["pdb","cif","mmcif","pdbqt","map","mrc","sdf","mol","mol2","xyz","gz"])$("format").append(node("option",ext));
@@ -340,9 +342,14 @@ async function init(){
    }catch(e){fail(new Error("Could not import "+file.name+". "+e.message));break}
   }
  };
- $("settings").onclick=()=>{$("storage").value=prefs.storage;$("preferences").showModal()};
+ $("settings").onclick=()=>{
+  if($("preferences").open)return;
+  $("storage").value=prefs.storage;$("settingsError").textContent="";$("apply").disabled=true;
+  $("preferences").showModal()
+ };
+ $("storage").oninput=()=>{$("apply").disabled=$("storage").value===prefs.storage};
  $("dismiss").onclick=()=>$("preferences").close();
- $("apply").onclick=async()=>{try{await prefer("storage",$("storage").value);$("preferences").close()}catch(e){$("preferences").close();fail(e)}};
+ $("apply").onclick=async()=>{try{await prefer("storage",$("storage").value);$("preferences").close()}catch(e){$("settingsError").textContent=e.message}};
  for(const id of ["cards","tableView"])$(id).onclick=async()=>{await prefer("cards",id==="cards");render()};
  for(const side of ["left","right"]){
   const update=w=>document.documentElement.style.setProperty("--"+side,w+"px");
@@ -355,6 +362,8 @@ async function init(){
  }
  document.onpointerdown=e=>{if(!$("context").contains(e.target))$("context").hidden=true};
  document.onkeydown=e=>{
+  if($("preferences").open)return;
+  if((e.ctrlKey||e.metaKey)&&e.key===","){e.preventDefault();$("settings").click();return}
   if(e.key==="Escape")$("context").hidden=true;
   if(e.key==="Escape"&&!$("viewer").hidden)closeView();
   if((e.ctrlKey||e.metaKey)&&e.key==="k"){e.preventDefault();showTab(0);$("query").focus()}

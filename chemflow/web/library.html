@@ -8,8 +8,7 @@
 </head>
 <body>
 <header><div><b class="logo">⬡</b> <strong>Oxiranyl</strong> <span>/</span> Structure Library</div><div><label><input type="checkbox" id="offline"> Offline</label>
-<label>Theme <select id="appearance"><option value="system">Follow system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-<button id="settings">Storage</button> <button id="import" class="primary">＋ Import files</button>
+<button id="settings">Settings…</button> <button id="import" class="primary">Import Files…</button>
 <input type="file" id="files" hidden multiple accept=".pdb,.cif,.mmcif,.pdbqt,.map,.mrc,.sdf,.mol,.mol2,.xyz,.gz"></div></header>
 <main>
 <aside id="side"><nav></nav><h3>Collections</h3><div id="collections"></div>
@@ -49,5 +48,14 @@
 <aside id="detail"></aside>
 </main>
 <footer><span id="status" role="status">Ready</span><button id="queue">Downloads</button></footer>
-<div id="context" hidden></div><dialog id="preferences"><h2>File storage</h2><label>Existing directory for new originals<input id="storage"></label><p>Existing files stay in place. Records and notes remain in the local SQLite catalog. Use only public or synthetic data in this edition.</p><button id="dismiss">Cancel</button> <button class="primary" id="apply">Save</button></dialog>
+<div id="context" hidden></div>
+<dialog id="preferences" aria-labelledby="preferences-title">
+<h2 id="preferences-title">Structure Library Settings</h2>
+<label>Appearance<select id="appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+<p>System follows your device. Appearance changes apply immediately in both windows.</p>
+<label>Storage folder for new files<input id="storage"></label>
+<p>Existing files stay in place. Use public or synthetic files only.</p>
+<div id="settingsError" role="alert"></div>
+<div class="settings-actions"><button id="dismiss">Close</button> <button class="primary" id="apply">Save Folder</button></div>
+</dialog>
 </body></html>

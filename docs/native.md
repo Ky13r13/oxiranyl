@@ -1,5 +1,11 @@
 # Oxiranyl desktop
 
+## Mac controls
+
+Choose **Oxiranyl → Settings…** (⌘,) to change the appearance. The default follows macOS. Explicit Light and Dark overrides are available by request. The app uses AppKit for Settings, the file picker and menu commands. The molecular workspace uses egui and Metal. The library uses WebKit and shares appearance through a small local preference file. Its **File → Import Files…** copies files into the library. **File → Open…** in the desktop window previews a file without importing it.
+
+The design follows Apple's [macOS guidance](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos), [Settings conventions](https://developer.apple.com/design/human-interface-guidelines/settings) and [Dark Mode guidance](https://developer.apple.com/design/human-interface-guidelines/dark-mode). The app retains explicit appearance overrides as a user preference. Scientific scales retain the same mapping across appearances.
+
 ## Open and build
 
 Double-click **Oxiranyl.cmd** on Windows. It opens the optimized executable in `build/native-target/release`. The window is independent of Chrome and does not bind a port. Closing it ends the desktop session. Export any results you want to keep before leaving. A previous browser session has its own lifetime.

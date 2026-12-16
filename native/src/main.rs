@@ -267,12 +267,12 @@ impl App {
     }
     fn files(&mut self, ui: &mut Ui) {
         ui.add_enabled_ui(!self.jobs.busy(), |ui| {
-            if ui.button("Open MOL / SDF").clicked() {
+            if ui.button("Open MOL or SDF…").on_hover_text("Choose a local MOL or SDF file").clicked() {
                 self.open_molecule(None);
                 ui.ctx().request_repaint();
             }
             small(ui, "ChemDraw · MDL V2000 · UTF-8 · up to 8 MiB");
-            small(ui, "Drop a file here or press Command+O on Mac, Ctrl+O on Windows.");
+            small(ui, if cfg!(target_os = "macos") { "Drop a file here or press ⌘O." } else { "Drop a file here or press Ctrl+O." });
             if let Some(reason) = &self.file_error {
                 ui.colored_label(appearance::error(ui.visuals().dark_mode),
                     format!("Could not open file. {reason}\nStill showing {}", self.file));
@@ -288,7 +288,7 @@ impl App {
                     )
                 }
             });
-            ui.label(format!("Viewing {}", self.file));
+            ui.strong(&self.file);
             if self.records.len() > 1 {
                 let old = self.record;
                 egui::ComboBox::from_label("Record")
@@ -385,30 +385,26 @@ impl App {
                         .on_hover_text("Open public structures, density maps and saved files").clicked() {
                         self.jobs.status = self.library.open(&self.jobs);
                     }
+                    ui.separator();
                     let old = self.tab;
                     for k in [1, 2, 3, 0, 4, 5, 6] {
                         let active = self.tab == k;
                         let response = ui.add(
-                            egui::Button::new(RichText::new(TABS[k]).size(13.).color(if active {
-                                ink
-                            } else {
-                                muted
-                            }))
-                            .frame(false),
+                            egui::Button::new(RichText::new(TABS[k]).size(13.).color(if active { ink } else { muted }))
+                                .corner_radius(egui::CornerRadius::same(9))
+                                .fill(if active { visuals.selection.bg_fill } else { Color32::TRANSPARENT }),
                         );
                         if response.clicked() {
                             self.tab = k
                         }
                         if active {
-                            let y = ui.max_rect().top() + 35.;
-                            ui.painter().hline(
-                                response.rect.x_range(),
-                                y,
-                                egui::Stroke::new(1_f32, ink),
-                            );
+                            // Mark selection with shape as well as color.
+                            ui.painter().hline(response.rect.shrink(9.).x_range(),
+                                response.rect.bottom() - 3., egui::Stroke::new(1.5, blue));
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        #[cfg(not(target_os = "macos"))]
                         self.appearance.menu(ui, &mut self.jobs.status);
                         if ui
                             .add(egui::Button::new(RichText::new("Guide").size(13.)).frame(false))
@@ -483,7 +479,7 @@ impl App {
                     3=>("CP-17 in the Tv20S proteasome","Trichomonas vaginalis   ·   8P0T   ·   Deposited covalent adduct"),
                     _=>("New study","Public or synthetic inputs   ·   Session results stay separate from benchmarks")
                 };
-                let mut label=RichText::new(heading).size(31.).color(ink);
+                let mut label=RichText::new(heading).size(26.).color(ink);
                 if self.display_font{label=label.family(egui::FontFamily::Name("display".into()));}
                 ui.label(label);small(ui,meta);
             });
@@ -1059,6 +1055,25 @@ impl eframe::App for App {
         if self.capture.is_none() {
             self.appearance.sync(ctx);
         }
+        #[cfg(target_os = "macos")]
+        for command in appearance::pending() {
+            match command {
+                0..=2 => self.appearance.choose(ctx, command, &mut self.jobs.status),
+                3 if self.capture.is_none() && !self.jobs.busy() => {
+                    if self.tab != 2 {
+                        self.tab = 1;
+                        self.jobs.confirmed = false;
+                        self.selected = None;
+                        self.v.reset();
+                    }
+                    self.open_molecule(None);
+                }
+                3 => self.jobs.status = "Wait for the current task before opening another file.".into(),
+                4 => self.jobs.status = self.library.open(&self.jobs),
+                5 => self.guide = true,
+                _ => (),
+            }
+        }
         if matches!(self.tab, 1 | 2) && !self.jobs.busy() && self.capture.is_none() {
             let dropped = ctx.input(|i| i.raw.dropped_files.clone());
             if !dropped.is_empty() {
@@ -1066,7 +1081,7 @@ impl eframe::App for App {
                     [file] if file.path.is_some() => self.open_molecule(file.path.as_deref()),
                     _ => self.open_error("Drop one local MOL or SDF file at a time.".into()),
                 }
-            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
+            } else if !cfg!(target_os = "macos") && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
                 self.open_molecule(None);
             }
         }
@@ -1103,7 +1118,8 @@ impl eframe::App for App {
             ui.label("CP-17 edits load saved searches. Carfilzomib distance guides use the reacted positions in CP-17. Choose the experimental study to inspect its deposited bonds.");
             ui.heading("Work with your own files");
             ui.label("Open MOL or SDF in Workspace. Use Properties for descriptors, or Stoichiometry to review a reaction and export CSV. New study accepts fitted atomic models and a reviewed rigid receptor for docking.");
-            ui.label("Use Theme for Light, Dark or Follow system. On Mac the installer includes offline file inspection and RDKit properties. Export results before closing. See Validation for evidence and Compute for diagnostics.");
+            ui.label("On Mac, choose Oxiranyl → Settings… for System, Light or Dark appearance. File → Open… opens a MOL or SDF. The installer includes offline file inspection and RDKit properties.");
+            ui.label("Export results before closing. See Validation for evidence and Compute for diagnostics.");
         });
         egui::TopBottomPanel::bottom("status")
             .frame(egui::Frame::new().fill(canvas).inner_margin(10))

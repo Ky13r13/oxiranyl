@@ -6,13 +6,13 @@ Use public or synthetic examples in this edition. The library stores its files l
 
 ## Choose a theme
 
-Use **Theme** at the upper right. **Light** and **Dark** stay fixed. **Follow system** follows the Mac appearance by default. The desktop app and Structure Library share this choice. Switch back to the other window to refresh it. The pose score scale keeps its scientific colors.
+On Mac, press **⌘,** or choose **Oxiranyl → Settings… → Appearance** from the menu bar. **Light** and **Dark** stay fixed. **System** follows the Mac appearance by default. In the Structure Library window, press **⌘,** to find appearance and storage settings. In a browser, click **Settings…**. The desktop app and Structure Library share this choice. Switch back to the other window to refresh it. The pose score scale keeps its scientific colors.
 
 ## Open a ChemDraw file
 
-In Oxiranyl 0.3.2 select **Workspace** or **Properties** and choose **Open MOL / SDF**, press **⌘O**, or drop one local file onto that tab. Choose an MDL V2000 MOL or SDF file in UTF-8 up to 8 MiB. An empty title is fine. Check **Viewing** and the atom count after opening. If a file fails, the reason appears by the Open button and the previous structure stays visible.
+In Oxiranyl 0.3.3, **File → Open…** (**⌘O**) opens a file in Workspace, or in Properties if that tab is active. In either tab you can also choose **Open MOL or SDF…** or drop one local file. Choose an MDL V2000 MOL or SDF file in UTF-8 up to 8 MiB. An empty title is fine. Check the bold filename and atom count after opening. If a file fails, the reason appears by the Open button and the previous structure stays visible.
 
-The preview displays the supplied coordinates. A 2D drawing stays planar. For V3000 or native ChemDraw documents, preserve the original and use a V2000 copy only after checking that the export retains the intended chemistry. For a local catalog copy, use **Structure Library → Import files**. A single MOL import opens its preview automatically.
+The preview displays the supplied coordinates. A 2D drawing stays planar. For V3000 or native ChemDraw documents, preserve the original and use a V2000 copy only after checking that the export retains the intended chemistry. For a local catalog copy, use **Structure Library → Import Files…**. A single MOL import opens its preview automatically.
 
 To calculate descriptors, select **Properties**, verify the displayed filename and atom count, then click **Calculate properties**. The packaged Mac app runs RDKit locally. No project selection is needed. Opening a file and calculating are separate steps. For SDF, select the desired record. If a calculation is rejected, read the reason before proceeding. The strict inspection and descriptor parser can reject a previewable structure, including extra property blocks. Keep the original unchanged. The descriptor checks cover synthetic examples only.
 
@@ -65,9 +65,9 @@ The viewer shows the map by itself in a local frame. It does not fit a model int
 2. Open **My Library**. Select a record, enter a collection name, tags and notes, then choose **Save changes**. Use the star for **Favorites**. **Archive** hides the record and retains its bytes. A subsequent search for the accession can bring the record back.
 3. Switch on **Offline**. Open a saved record and select **View**. Existing transfers continue. Offline searches require a previously cached query and page. Saved files can be found directly through My Library.
 4. Choose **Reveal** to see the stored file in Finder, **Export** for a byte-preserving copy, or **JSON** or **CSV** to export metadata. Metadata can contain notes and local paths. Review it before sharing.
-5. Use **Import files** for public or synthetic PDB, CIF, mmCIF, PDBQT, MAP, MRC, MOL, SDF, MOL2, XYZ or GZIP files. Imports keep the user-imported origin. A filename alone cannot establish a method or experimental identity.
+5. Use **Import Files…** for public or synthetic PDB, CIF, mmCIF, PDBQT, MAP, MRC, MOL, SDF, MOL2, XYZ or GZIP files. Imports keep the user-imported origin. A filename alone cannot establish a method or experimental identity.
 
-**Storage.** By default the catalog is under `~/Library/Application Support/Oxiranyl/Structure Library`. Back up this folder while the window is closed. If you changed **Storage**, back up each original file directory as well. Changing storage affects new files only. Renaming or editing a managed original can prevent integrity checks from passing.
+**Storage.** By default the catalog is under `~/Library/Application Support/Oxiranyl/Structure Library`. Back up this folder while the window is closed. If you changed the storage folder in **Settings…**, back up each original file directory as well. Changing storage affects new files only. Renaming or editing a managed original can prevent integrity checks from passing.
 
 ## 5. Troubleshooting and limits
 
