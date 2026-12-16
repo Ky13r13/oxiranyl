@@ -1,0 +1,79 @@
+name: Verify thermal pose PR
+on:
+  push:
+    branches: [codex/verify-thermal-mac]
+permissions:
+  contents: read
+env:
+  PR_SHA: 746743a2dc5d13346b82e7f1af0f01d2b1f1d387
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.PR_SHA }}
+          persist-credentials: false
+      - name: Confirm source and SDK
+        run: |
+          test "$(git rev-parse HEAD)" = "$PR_SHA"
+          sw_vers
+          uname -m
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustc -Vv
+          xcodebuild -version
+          xcrun swift -e 'import Metal; print("Metal adapter:", MTLCreateSystemDefaultDevice()?.name ?? "unavailable")'
+      - name: Run tests, compile Metal and package arm64
+        run: bash native/macos/package.sh
+        env:
+          RUSTUP_TOOLCHAIN: stable
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Oxiranyl-Apple-Silicon
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            build/Oxiranyl-Apple-Silicon.dmg
+            build/Oxiranyl-Apple-Silicon.dmg.sha256
+      - name: Mount image and check desktop launch
+        run: |
+          set -eu
+          mount="$RUNNER_TEMP/thermal-image"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" build/Oxiranyl-Apple-Silicon.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/Oxiranyl.app"
+          codesign --verify --strict "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/Oxiranyl")" = arm64
+          if [[ "$(uname -m)" != arm64 ]]; then echo '::warning::Intel runner cannot open arm64 app'; exit 0; fi
+          "$app/Contents/MacOS/Oxiranyl" > "$RUNNER_TEMP/launch.log" 2>&1 &
+          pid=$!
+          sleep 12
+          cat "$RUNNER_TEMP/launch.log"
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo '::warning::Application exited before the window check'
+            exit 1
+          fi
+          trap 'kill "$pid" || true; wait "$pid" || true; hdiutil detach "$mount"' EXIT
+          xcrun swift -e 'import CoreGraphics; import Foundation
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String:Any]] ?? []
+          let app = windows.filter { ($0["kCGWindowOwnerPID"] as? Int) == Int(CommandLine.arguments.last!) && ($0["kCGWindowLayer"] as? Int) == 0 }
+          print("Oxiranyl windows:", app.count)
+          if app.isEmpty { exit(1) }' "$pid"
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.PR_SHA }}
+          persist-credentials: false
+      - run: cargo test --release --locked --manifest-path native/Cargo.toml
+      - run: cargo build --release --locked --manifest-path native/Cargo.toml
+      - run: Get-FileHash native/target/release/oxiranyl.exe | Format-List
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Oxiranyl-Windows
+          path: native/target/release/oxiranyl.exe
+          if-no-files-found: error
