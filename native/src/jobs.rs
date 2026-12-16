@@ -35,6 +35,13 @@ pub fn pick(ext: &[&str], limit: u64) -> Result<Option<(String, String)>, String
     )))
 }
 fn invoke(job: J) -> Result<J, String> {
+    // A downloaded app must never discover executable Python code by walking
+    // upwards through Downloads or a mounted disk image.
+    #[cfg(target_os="macos")]
+    let root=std::env::var_os("OXIRANYL_PROJECT").map(PathBuf::from)
+        .filter(|p|p.is_absolute() && p.join("chemflow/custom.py").is_file() && p.join("native/Cargo.toml").is_file())
+        .ok_or("This action requires a trusted project checkout and isolated Python tools. See the Apple Silicon section of docs/native.md.")?;
+    #[cfg(not(target_os = "macos"))]
     let root = std::env::current_exe()
         .ok()
         .and_then(|p| {
@@ -47,18 +54,23 @@ fn invoke(job: J) -> Result<J, String> {
                 .map(PathBuf::from)
         })
         .ok_or("This operation needs the Oxiranyl project and its isolated chemistry tools.")?;
-    let home = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    let rd = home.join("Oxiranyl/rdkit-313/Scripts/python.exe");
-    let python = if rd.is_file() {
-        rd
-    } else {
-        root.join(if cfg!(windows) {
-            ".venv/Scripts/python.exe"
+    #[cfg(target_os = "macos")]
+    let python = root.join(".venv/bin/python");
+    #[cfg(not(target_os = "macos"))]
+    let python = {
+        let home = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let rd = home.join("Oxiranyl/rdkit-313/Scripts/python.exe");
+        if rd.is_file() {
+            rd
         } else {
-            ".venv/bin/python"
-        })
+            root.join(if cfg!(windows) {
+                ".venv/Scripts/python.exe"
+            } else {
+                ".venv/bin/python"
+            })
+        }
     };
     let mut cmd = Command::new(python);
     #[cfg(windows)]

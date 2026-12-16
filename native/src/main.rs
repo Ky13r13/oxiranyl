@@ -43,15 +43,26 @@ const CANVAS: Color32 = Color32::from_rgb(245, 245, 247);
 const INK: Color32 = Color32::from_rgb(29, 29, 31);
 const MUTED: Color32 = Color32::from_rgb(80, 83, 90);
 fn install_fonts(ctx: &egui::Context) -> bool {
-    let Some(root) = std::env::var_os("SystemRoot") else {
-        return false;
+    #[cfg(target_os = "macos")]
+    let (text, display) = {
+        let Ok(text) = std::fs::read("/System/Library/Fonts/SFNS.ttf") else {
+            return false;
+        };
+        (text.clone(), text)
     };
-    let dir = std::path::PathBuf::from(root).join("Fonts");
-    let (Ok(text), Ok(display)) = (
-        std::fs::read(dir.join("segoeui.ttf")),
-        std::fs::read(dir.join("seguisb.ttf")),
-    ) else {
-        return false;
+    #[cfg(not(target_os = "macos"))]
+    let (text, display) = {
+        let Some(root) = std::env::var_os("SystemRoot") else {
+            return false;
+        };
+        let dir = std::path::PathBuf::from(root).join("Fonts");
+        let (Ok(text), Ok(display)) = (
+            std::fs::read(dir.join("segoeui.ttf")),
+            std::fs::read(dir.join("seguisb.ttf")),
+        ) else {
+            return false;
+        };
+        (text, display)
     };
     let mut fonts = egui::FontDefinitions::default();
     for (family, name, bytes) in [
@@ -826,7 +837,7 @@ impl App {
         ui.label(&self.v.status);
         small(ui,"Indexed geometry stays on the GPU. Rotation and zoom update the camera uniform. The surface uses a smoothed atom-density envelope, not a solvent-excluded or electrostatic map.");
         ui.add_space(14.);
-        ui.heading("CUDA controls");
+        ui.heading(format!("{} controls", compute::BACKEND));
         ui.label("Check a synthetic density field, sparse assembly with duplicate slots, a diagonally dominant Jacobi system and a particle update with a fixed point.");
         if ui
             .add_enabled(
@@ -840,7 +851,7 @@ impl App {
             self.compute = "Running…".into();
             std::thread::spawn(move || {
                 let _ = tx.send(
-                    compute::Cuda::new()
+                    compute::Engine::new()
                         .and_then(|c| c.verify())
                         .unwrap_or_else(|e| e),
                 );

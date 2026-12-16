@@ -1,5 +1,5 @@
 use crate::{
-    compute::Cuda,
+    compute::Engine,
     data::Molecule,
     mesh::{Mesh, Protein},
     render::{Camera, Draw, Renderer},
@@ -49,7 +49,7 @@ impl View {
         let (tx, requests) = mpsc::channel::<Request>();
         let (out, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let cuda = Cuda::new();
+            let gpu = Engine::new();
             while let Ok(mut req) = requests.recv() {
                 while let Ok(next) = requests.try_recv() {
                     req = next
@@ -57,13 +57,12 @@ impl View {
                 let key = req.key;
                 let now = std::time::Instant::now();
                 let (mesh, mut label) = if key.style == 0 {
-                    req.protein
-                        .surface(key.center, key.full, cuda.as_ref().ok())
+                    req.protein.surface(key.center, key.full, gpu.as_ref().ok())
                 } else {
                     (req.protein.ribbon(key.center, key.full), "Ribbon".into())
                 };
                 if key.style == 0 {
-                    if let Err(ref e) = cuda {
+                    if let Err(ref e) = gpu {
                         label += &format!(" · {e}")
                     }
                 }

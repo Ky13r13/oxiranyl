@@ -1,4 +1,4 @@
-use crate::compute::Cuda;
+use crate::compute::Engine;
 use glam::Vec3 as V;
 use serde_json::Value;
 
@@ -245,7 +245,7 @@ impl Protein {
         }
         m
     }
-    pub fn surface(&self, center: V, full: bool, gpu: Option<&Cuda>) -> (Mesh, String) {
+    pub fn surface(&self, center: V, full: bool, gpu: Option<&Engine>) -> (Mesh, String) {
         let n = if full { 160usize } else { 112 };
         let h = if full {
             2. * self.extent / (n - 1) as f32
@@ -260,17 +260,20 @@ impl Protein {
             .map(|(p, r)| ((*p - origin) / h).extend(*r).to_array())
             .collect();
         let result = gpu.map(|g| g.density(&atoms, n as u32, h));
-        let (density, label) = match result {
-            Some(Ok(grid)) => (grid, "CUDA".to_string()),
-            failure => (
-                density_cpu(&atoms, n, h),
-                match failure {
-                    Some(Err(e)) => format!("CPU fallback · {e}"),
-                    _ => "CPU".into(),
-                },
-            ),
+        let label = match result {
+            Some(Ok(grid)) => {
+                return (
+                    surface_nets(&grid, origin, h, n),
+                    crate::compute::BACKEND.into(),
+                )
+            }
+            Some(Err(e)) => format!("CPU fallback · {e}"),
+            _ => "CPU".into(),
         };
-        (surface_nets(&density, origin, h, n), label)
+        (
+            surface_nets(&density_cpu(&atoms, n, h), origin, h, n),
+            label,
+        )
     }
 }
 fn density_cpu(a: &[[f32; 4]], n: usize, h: f32) -> Vec<f32> {
@@ -376,8 +379,8 @@ fn single_atom_surface() {
 }
 
 #[test]
-#[ignore = "requires a CUDA driver"]
-fn cuda_density_matches_cpu() {
+#[ignore = "requires a hardware compute device"]
+pub(crate) fn gpu_density_matches_cpu() {
     let positions: Vec<_> = (0..4096)
         .map(|i| {
             [
@@ -389,9 +392,10 @@ fn cuda_density_matches_cpu() {
         })
         .collect();
     let cpu = density_cpu(&positions, 56, 0.38);
-    let gpu = Cuda::new().unwrap().density(&positions, 56, 0.38).unwrap();
+    let engine = Engine::new().unwrap();
+    let gpu = engine.density(&positions, 56, 0.38).unwrap();
     let mut err = 0f32;
-    for (x, y) in cpu.iter().zip(&gpu) {
+    for (x, y) in cpu.iter().zip(gpu.iter()) {
         assert!(y.is_finite());
         err = err.max((x - y).abs());
     }

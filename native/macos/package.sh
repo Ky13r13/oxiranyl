@@ -1,0 +1,49 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || {
+    echo 'Build on Apple Silicon with Rust and Xcode command line tools.' >&2
+    exit 1
+}
+export MACOSX_DEPLOYMENT_TARGET=14.0
+export CARGO_TARGET_DIR="$PWD/build/macos-target"
+mkdir -p "$CARGO_TARGET_DIR"
+stage=$(mktemp -d "$CARGO_TARGET_DIR/package.XXXXXXXX")
+bundle="$stage/image/Oxiranyl.app"
+exe="$bundle/Contents/MacOS/Oxiranyl"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$stage/Oxiranyl.iconset"
+cp native/macos/Info.plist "$bundle/Contents/"
+plutil -lint "$bundle/Contents/Info.plist"
+xcrun swift native/macos/icon.swift "$stage/Oxiranyl.iconset"
+iconutil -c icns "$stage/Oxiranyl.iconset" -o "$bundle/Contents/Resources/Oxiranyl.icns"
+
+# Compile the same MSL used at runtime even on a headless runner.
+check_shaders() {
+    local developer
+    for developer in "$(xcode-select -p)" /Applications/Xcode_16*.app/Contents/Developer; do
+        [[ -d "$developer" ]] || continue
+        if DEVELOPER_DIR="$developer" xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+            DEVELOPER_DIR="$developer" xcrun -sdk macosx metal -c native/src/compute/kernels.metal -o "$stage/check.air"
+            echo "Compiled Metal compute shaders"
+            return 0
+        fi
+    done
+    echo "Metal compiler unavailable. Runtime compilation requires a Metal device."
+}
+check_shaders
+target=aarch64-apple-darwin
+args=(--locked --release --target "$target" --manifest-path native/Cargo.toml)
+cargo test "${args[@]}" -- --nocapture
+cargo build "${args[@]}"
+install -m 755 "$CARGO_TARGET_DIR/$target/release/oxiranyl" "$exe"
+lipo -verify_arch arm64 "$exe"
+otool -L "$exe"
+codesign --force --sign - --timestamp=none "$bundle"
+codesign --verify --strict --verbose=2 "$bundle"
+ln -s /Applications "$stage/image/Applications"
+cd build
+dmg=Oxiranyl-Apple-Silicon.dmg
+hdiutil create -volname Oxiranyl -srcfolder "$stage/image" -ov -format UDZO "$dmg"
+hdiutil verify "$dmg"
+shasum -a 256 "$dmg" | tee "$dmg.sha256"
+shasum -a 256 -c "$dmg.sha256"

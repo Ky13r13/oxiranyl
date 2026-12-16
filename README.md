@@ -1,6 +1,6 @@
 # Oxiranyl
 
-Oxiranyl opens as a native Rust desktop application. The Windows build renders in Vulkan and uses the NVIDIA CUDA driver for molecular surface density and synthetic numerical controls. The original ChemFlow command line and browser edition remain available separately.
+Oxiranyl opens as a native Rust desktop application. The Windows build renders in Vulkan and uses the NVIDIA CUDA driver for molecular surface density and synthetic numerical controls. The [Apple Silicon installer](docs/native.md#apple-silicon) uses Metal for rendering and compute. The original ChemFlow command line and browser edition remain available separately.
 
 Start with the [workflow and controls](docs/guide.md), [Tv20S and PyMOL evidence](docs/tv20s-review.md) and [scientific audit prompt](docs/oxiranyl-prompt.md). Docking opens by default. Select **Workspace** for the file inspector.
 

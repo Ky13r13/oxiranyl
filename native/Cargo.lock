@@ -2049,6 +2049,8 @@ dependencies = [
  "eframe",
  "glam",
  "libloading",
+ "metal",
+ "objc",
  "rfd",
  "serde_json",
  "wgpu",
