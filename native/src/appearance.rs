@@ -124,11 +124,11 @@ impl Appearance {
 }
 
 pub fn surface(dark: bool) -> Color32 {
-    if dark { Color32::from_rgb(32, 37, 46) } else { Color32::WHITE }
+    if dark { Color32::from_gray(33) } else { Color32::WHITE }
 }
 
 pub fn muted(dark: bool) -> Color32 {
-    if dark { Color32::from_rgb(183, 195, 212) } else { Color32::from_rgb(80, 89, 105) }
+    if dark { Color32::from_gray(187) } else { Color32::from_gray(85) }
 }
 
 pub fn error(dark: bool) -> Color32 {

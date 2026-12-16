@@ -44,8 +44,7 @@ const TABS: [&str; 8] = [
     "Compute",
 ];
 const SAMPLE: &str = include_str!("../../chemflow/web/Aster-01.mol");
-const BLUE: Color32 = Color32::from_rgb(0, 103, 206);
-const CANVAS: Color32 = Color32::from_rgb(245, 245, 247);
+const CANVAS: Color32 = Color32::from_gray(247);
 const INK: Color32 = Color32::from_rgb(29, 29, 31);
 
 fn install_fonts(ctx: &egui::Context) -> bool {
@@ -100,6 +99,17 @@ fn small(ui: &mut Ui, s: &str) {
 fn num(v: &J) -> f64 {
     v.as_f64().unwrap_or_default()
 }
+fn primary_button(ui: &Ui, title: &'static str) -> egui::Button<'static> {
+    let (text, fill) = if ui.visuals().dark_mode {
+        (Color32::from_gray(28), Color32::from_gray(236))
+    } else {
+        (Color32::WHITE, Color32::from_gray(38))
+    };
+    egui::Button::new(RichText::new(title).color(text).strong())
+        .fill(fill)
+        .corner_radius(egui::CornerRadius::same(9))
+}
+
 fn group(ui: &Ui) -> egui::Frame {
     egui::Frame::new()
         .fill(appearance::surface(ui.visuals().dark_mode))
@@ -157,24 +167,27 @@ impl App {
         let appearance = appearance::Appearance::new(&cc.egui_ctx);
         cc.egui_ctx.all_styles_mut(|s| {
             let dark = s.visuals.dark_mode;
-            let accent = if dark { Color32::from_rgb(118, 186, 255) } else { BLUE };
+            let accent = if dark { Color32::from_gray(242) } else { Color32::from_gray(35) };
             s.spacing.item_spacing = egui::vec2(8., 9.);
             s.spacing.button_padding = egui::vec2(9., 6.);
             s.spacing.interact_size.y = 29.;
-            s.visuals.panel_fill = if dark { Color32::from_rgb(19, 23, 30) } else { CANVAS };
+            s.visuals.panel_fill = if dark { Color32::from_gray(23) } else { CANVAS };
             s.visuals.extreme_bg_color = s.visuals.panel_fill;
-            s.visuals.faint_bg_color = if dark { Color32::from_rgb(40, 46, 57) } else { Color32::from_rgb(249, 249, 251) };
+            s.visuals.faint_bg_color = if dark { Color32::from_gray(42) } else { Color32::from_gray(250) };
             s.visuals.hyperlink_color = accent;
+            s.visuals.text_cursor.stroke.color = accent;
+            s.visuals.window_fill = appearance::surface(dark);
             s.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(6);
             s.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+            s.visuals.widgets.active.weak_bg_fill = if dark { Color32::from_gray(78) } else { Color32::from_gray(214) };
             s.visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
-            s.visuals.override_text_color = Some(if dark { Color32::from_rgb(233, 239, 248) } else { Color32::from_rgb(30, 34, 42) });
-            s.visuals.selection.bg_fill = if dark { Color32::from_rgb(40, 77, 117) } else { Color32::from_rgb(217, 233, 253) };
+            s.visuals.override_text_color = Some(if dark { Color32::from_gray(237) } else { Color32::from_gray(33) });
+            s.visuals.selection.bg_fill = if dark { Color32::from_gray(69) } else { Color32::from_gray(225) };
             s.visuals.selection.stroke = egui::Stroke::new(1_f32, accent);
             s.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
             s.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
-            s.visuals.widgets.inactive.weak_bg_fill = if dark { Color32::from_rgb(47, 55, 68) } else { Color32::from_rgb(240, 243, 247) };
-            s.visuals.widgets.hovered.weak_bg_fill = if dark { Color32::from_rgb(52, 76, 103) } else { Color32::from_rgb(224, 235, 251) };
+            s.visuals.widgets.inactive.weak_bg_fill = if dark { Color32::from_gray(48) } else { Color32::from_gray(241) };
+            s.visuals.widgets.hovered.weak_bg_fill = if dark { Color32::from_gray(59) } else { Color32::from_gray(232) };
             for t in [egui::TextStyle::Body, egui::TextStyle::Button] {
                 s.text_styles.get_mut(&t).unwrap().size = 14.;
             }
@@ -267,7 +280,12 @@ impl App {
     }
     fn files(&mut self, ui: &mut Ui) {
         ui.add_enabled_ui(!self.jobs.busy(), |ui| {
-            if ui.button("Open MOL or SDF…").on_hover_text("Choose a local MOL or SDF file").clicked() {
+            let open = if self.tab == 1 {
+                primary_button(ui, "Open MOL or SDF…")
+            } else {
+                egui::Button::new("Open MOL or SDF…")
+            };
+            if ui.add(open).on_hover_text("Choose a local MOL or SDF file").clicked() {
                 self.open_molecule(None);
                 ui.ctx().request_repaint();
             }
@@ -369,7 +387,7 @@ impl App {
         let surface = appearance::surface(visuals.dark_mode);
         let ink = visuals.text_color();
         let muted = appearance::muted(visuals.dark_mode);
-        let blue = visuals.hyperlink_color;
+        let accent = visuals.hyperlink_color;
         let margin = ((ctx.screen_rect().width() * 0.04).clamp(20., 64.)) as i8;
         egui::TopBottomPanel::top("navigation")
             .frame(
@@ -381,7 +399,7 @@ impl App {
                 ui.horizontal(|ui| {
                     if ui.available_width() < 1060. { ui.spacing_mut().button_padding.x = 3.; }
                     ui.spacing_mut().item_spacing.x = if ui.available_width() < 1130. { 3. } else { 14. };
-                    if ui.add(egui::Button::new(RichText::new("Structure Library").size(13.).color(blue)).frame(false))
+                    if ui.add(egui::Button::new(RichText::new("Structure Library").size(13.).color(accent)).frame(false))
                         .on_hover_text("Open public structures, density maps and saved files").clicked() {
                         self.jobs.status = self.library.open(&self.jobs);
                     }
@@ -400,7 +418,7 @@ impl App {
                         if active {
                             // Mark selection with shape as well as color.
                             ui.painter().hline(response.rect.shrink(9.).x_range(),
-                                response.rect.bottom() - 3., egui::Stroke::new(1.5, blue));
+                                response.rect.bottom() - 3., egui::Stroke::new(1.5, accent));
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -416,7 +434,7 @@ impl App {
                             .add(
                                 egui::Button::new(
                                     RichText::new("Compute").size(13.).color(if self.tab == 7 {
-                                        blue
+                                        accent
                                     } else {
                                         muted
                                     }),
@@ -448,21 +466,21 @@ impl App {
                 ui.spacing_mut().item_spacing.y=2.;
                 ui.horizontal(|ui|{
                     ui.scope(|ui|{
-                        ui.visuals_mut().override_text_color=Some(blue);
+                        ui.visuals_mut().override_text_color=Some(accent);
                         ui.visuals_mut().widgets.inactive.weak_bg_fill=canvas;
                         ui.spacing_mut().button_padding.x=0.;
-                        egui::ComboBox::from_id_salt("system").width(205.).selected_text(RichText::new(SYSTEMS[self.system]).color(blue).size(14.)).show_ui(ui,|ui|{
+                        egui::ComboBox::from_id_salt("system").width(205.).selected_text(RichText::new(SYSTEMS[self.system]).color(accent).size(14.)).show_ui(ui,|ui|{
                             for (k,n) in SYSTEMS.iter().enumerate(){ui.selectable_value(&mut self.system,k,*n);}
                         });
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                         if self.system!=4||self.custom.is_some(){
-                            if ui.add(egui::Button::new(RichText::new("Export results").size(14.).color(blue)).frame(false)).clicked(){
+                            if ui.add(egui::Button::new(RichText::new("Export results").size(14.).color(accent)).frame(false)).clicked(){
                                 let data=match self.system{0=>&self.d.cp,1=>&self.d.cf,2=>&self.d.abl,3=>&self.d.tv,_=>&self.jobs.custom};
                                 self.jobs.status=save("study.json",&serde_json::to_vec_pretty(data).unwrap())
                             }
                         }
-                        if self.system!=4 && ui.add(egui::Button::new(RichText::new("New study").size(14.).color(blue)).fill(surface)).clicked(){self.system=4}
+                        if self.system!=4 && ui.add(egui::Button::new(RichText::new("New study").size(14.).color(accent)).fill(surface)).clicked(){self.system=4}
                     });
                 });
                 if old!=self.system{
@@ -933,7 +951,7 @@ impl App {
         let record = &self.records[self.record];
         ui.label(format!("{} atoms   ·   {} bonds", record.xyz.len(), record.bonds.len()));
         if ui
-            .add_enabled(!self.jobs.busy(), egui::Button::new("Calculate properties"))
+            .add_enabled(!self.jobs.busy(), primary_button(ui, "Calculate properties"))
             .clicked()
         {
             self.jobs.file("properties", &self.file, &self.source)

@@ -6,11 +6,11 @@ Use public or synthetic examples in this edition. The library stores its files l
 
 ## Choose a theme
 
-On Mac, press **⌘,** or choose **Oxiranyl → Settings… → Appearance** from the menu bar. **Light** and **Dark** stay fixed. **System** follows the Mac appearance by default. In the Structure Library window, press **⌘,** to find appearance and storage settings. In a browser, click **Settings…**. The desktop app and Structure Library share this choice. Switch back to the other window to refresh it. The pose score scale keeps its scientific colors.
+On Mac, press **⌘,** or choose **Oxiranyl → Settings… → Appearance** from the menu bar. **Light** uses charcoal controls on white. **Dark** uses a charcoal workspace, graphite selections and soft white text. **System** follows the Mac appearance by default. In the Structure Library window, press **⌘,** to find appearance and storage settings. In a browser, click **Settings…**. The desktop app and Structure Library share this choice. Switch back to the other window to refresh it. The pose score scale keeps its scientific colors.
 
 ## Open a ChemDraw file
 
-In Oxiranyl 0.3.3, **File → Open…** (**⌘O**) opens a file in Workspace, or in Properties if that tab is active. In either tab you can also choose **Open MOL or SDF…** or drop one local file. Choose an MDL V2000 MOL or SDF file in UTF-8 up to 8 MiB. An empty title is fine. Check the bold filename and atom count after opening. If a file fails, the reason appears by the Open button and the previous structure stays visible.
+In Oxiranyl 0.3.4, **File → Open…** (**⌘O**) opens a file in Workspace, or in Properties if that tab is active. In either tab you can also choose **Open MOL or SDF…** or drop one local file. Choose an MDL V2000 MOL or SDF file in UTF-8 up to 8 MiB. An empty title is fine. Check the bold filename and atom count after opening. If a file fails, the reason appears by the Open button and the previous structure stays visible.
 
 The preview displays the supplied coordinates. A 2D drawing stays planar. For V3000 or native ChemDraw documents, preserve the original and use a V2000 copy only after checking that the export retains the intended chemistry. For a local catalog copy, use **Structure Library → Import Files…**. A single MOL import opens its preview automatically.
 

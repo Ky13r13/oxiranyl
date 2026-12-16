@@ -39,6 +39,7 @@ void ox_set_appearance(unsigned char mode) {
             trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(changeMode:)];
         self.appearance.selectedSegment = currentMode;
         self.appearance.accessibilityLabel = @"Appearance";
+        self.appearance.selectedSegmentBezelColor = NSColor.darkGrayColor;
         NSTextField *detail = [NSTextField wrappingLabelWithString:@"System follows your Mac’s appearance. Changes also apply to Structure Library."];
         detail.textColor = NSColor.secondaryLabelColor;
         detail.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
