@@ -1,63 +1,64 @@
-name: Verify Apple Silicon cross-build
+name: Check the packaged Oxiranyl app on Apple Silicon
 on:
   push:
     branches: [codex/verify-thermal-mac]
 permissions:
+  actions: read
   contents: read
-env:
-  PR_SHA: 746743a2dc5d13346b82e7f1af0f01d2b1f1d387
 jobs:
-  mac:
-    runs-on: macos-15-intel
-    timeout-minutes: 30
+  launch:
+    runs-on: macos-26
+    timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ env.PR_SHA }}
-          persist-credentials: false
-      - name: Confirm source and SDK
-        run: |
-          test "$(git rev-parse HEAD)" = "$PR_SHA"
-          sw_vers
-          uname -m
-          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
-          rustc -Vv
-          xcodebuild -version
-          xcrun swift -e 'import Metal; print("Metal adapter:", MTLCreateSystemDefaultDevice()?.name ?? "unavailable")'
-      - name: Run tests, compile Metal and package arm64
-        run: bash native/macos/package.sh
+      - name: Wait for the package from the pinned PR commit
         env:
-          RUSTUP_TOOLCHAIN: stable
-      - uses: actions/upload-artifact@v6
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..45}; do
+            result=$(gh api repos/Ky13r13/oxiranyl/actions/runs/49712987867 --jq '.conclusion // .status')
+            case "$result" in
+              success) exit 0 ;;
+              queued|in_progress) sleep 20 ;;
+              *) echo "Package run returned $result"; exit 1 ;;
+            esac
+          done
+          exit 1
+      - uses: actions/download-artifact@v6
         with:
+          github-token: ${{ github.token }}
+          run-id: 49712987867
           name: Oxiranyl-Apple-Silicon
-          compression-level: 0
-          if-no-files-found: error
-          path: |
-            build/Oxiranyl-Apple-Silicon.dmg
-            build/Oxiranyl-Apple-Silicon.dmg.sha256
-      - name: Mount image and check desktop launch
+          path: build
+      - name: Verify and open arm64 disk image
         run: |
           set -eu
+          sw_vers
+          uname -m
+          test "$(uname -m)" = arm64
+          xcrun swift -e 'import Metal; print("Metal adapter:", MTLCreateSystemDefaultDevice()?.name ?? "unavailable")'
+          cd build
+          shasum -a 256 -c Oxiranyl-Apple-Silicon.dmg.sha256
           mount="$RUNNER_TEMP/thermal-image"
           mkdir "$mount"
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount" build/Oxiranyl-Apple-Silicon.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" Oxiranyl-Apple-Silicon.dmg
           trap 'hdiutil detach "$mount"' EXIT
           app="$mount/Oxiranyl.app"
           codesign --verify --strict "$app"
           test "$(lipo -archs "$app/Contents/MacOS/Oxiranyl")" = arm64
-          if [[ "$(uname -m)" != arm64 ]]; then echo '::warning::Intel runner cannot open arm64 app'; exit 0; fi
           "$app/Contents/MacOS/Oxiranyl" > "$RUNNER_TEMP/launch.log" 2>&1 &
           pid=$!
           sleep 12
           cat "$RUNNER_TEMP/launch.log"
           if ! kill -0 "$pid" 2>/dev/null; then
-            echo '::warning::Application exited before the window check'
+            echo '::error::Application exited before the window check'
             exit 1
           fi
           trap 'kill "$pid" || true; wait "$pid" || true; hdiutil detach "$mount"' EXIT
+          export APP_PID="$pid"
           xcrun swift -e 'import CoreGraphics; import Foundation
           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String:Any]] ?? []
-          let app = windows.filter { ($0["kCGWindowOwnerPID"] as? Int) == Int(CommandLine.arguments.last!) && ($0["kCGWindowLayer"] as? Int) == 0 }
+          let pid = Int(ProcessInfo.processInfo.environment["APP_PID"]!)!
+          let app = windows.filter { ($0["kCGWindowOwnerPID"] as? Int) == pid && ($0["kCGWindowLayer"] as? Int) == 0 }
           print("Oxiranyl windows:", app.count)
-          if app.isEmpty { exit(1) }' "$pid"
+          if app.isEmpty { exit(1) }'
+
