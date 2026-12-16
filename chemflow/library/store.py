@@ -90,8 +90,14 @@ class Library:
                 yield db
 
     def prefs(self,changes=None):
+        appearance=self.root/"appearance.txt"
         with self.db() as db:
             for key,value in (changes or {}).items():
+                if key=="appearance":
+                    if value not in ("system","light","dark"):
+                        raise ValueError("Choose Light, Dark or Follow system.")
+                    appearance.write_text(value,encoding="utf-8")
+                    continue
                 if key=="storage":
                     folder=Path(value).expanduser()
                     if not folder.is_absolute() or not folder.is_dir():
@@ -100,7 +106,12 @@ class Library:
                 elif key not in ("cards","source","left","right"):
                     continue
                 db.execute("insert or replace into prefs values (?,?)",(key,str(value)[:2048]))
-            return {"storage":str(self.root/"originals"),**dict(db.execute("select * from prefs"))}
+            try:
+                theme=appearance.read_text(encoding="utf-8").strip()
+            except (OSError,UnicodeError):
+                theme="system"
+            return {"storage":str(self.root/"originals"),**dict(db.execute("select * from prefs")),
+                    "appearance":theme if theme in ("light","dark") else "system"}
 
     def record(self,meta):
         with self.lock,self.db() as db:

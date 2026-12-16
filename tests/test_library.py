@@ -94,6 +94,17 @@ class CatalogTests(unittest.TestCase):
         with path.open("rb") as stream:
             self.assertEqual(store.view(stream,name),(raw,1))
 
+    def test_appearance_is_shared_with_native_window(self):
+        self.assertEqual(self.lib.prefs()["appearance"],"system")
+        self.lib.prefs({"appearance":"dark"})
+        self.assertEqual(store.Library(self.root).prefs()["appearance"],"dark")
+        setting=self.root/"appearance.txt"
+        setting.write_text("light")
+        self.assertEqual(self.lib.prefs()["appearance"],"light")
+        with self.assertRaises(ValueError):
+            self.lib.prefs({"appearance":"other"})
+        self.assertEqual(setting.read_text(),"light")
+
     def test_duplicate_and_tamper(self):
         data=b"1\nExample\nC 0 1 2\n"
         a,b=[self.lib.import_file(io.BytesIO(data),n,len(data)) for n in ("a.xyz","b.xyz")]

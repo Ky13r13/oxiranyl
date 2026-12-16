@@ -13,6 +13,14 @@ const tabs=["Discover","My Library","Cryo-EM Maps","Published Datasets","Downloa
 const sources=["RCSB","EMDB","Zenodo","PubChem","AlphaFold"];
 let tab=0,collection="",items=[],saved=[],prefs={},selected,page=1,query="",sort="source",dir=1,epoch=0;
 let next=false,viewer,volume,renderer=0,initialView;
+const systemDark=window.matchMedia("(prefers-color-scheme: dark)");
+function applyAppearance(mode){
+ $("appearance").value=mode;
+ const dark=mode==="dark"||(mode==="system"&&systemDark.matches);
+ document.documentElement.dataset.theme=dark?"dark":"light";
+ if(viewer){viewer.setBackgroundColor(sceneBackground());viewer.render()}
+}
+const sceneBackground=()=>document.documentElement.dataset.theme==="dark"?"#151b25":"#f6f8fb";
 window.addEventListener("unhandledrejection",e=>fail(e.reason));
 
 async function api(path,data={},binary=false,upload=false){
@@ -227,7 +235,7 @@ async function preview(x,f,index){
   if(!window.$3Dmol)throw Error("3Dmol.js is unavailable. See library installation instructions.");
   $("discovery").hidden=true;$("viewer").hidden=false;$("caption").textContent=x.accession;
   $("stylebar").hidden=isMap;$("contour").hidden=!isMap;put("chains");
-  if(!viewer)viewer=$3Dmol.createViewer($("scene"),{backgroundColor:"#f6f8fb",antialias:true});
+  if(!viewer)viewer=$3Dmol.createViewer($("scene"),{backgroundColor:sceneBackground(),antialias:true});
   viewer.clear();viewer.resize();volume=null;
   if(isMap){
    const fields=new DataView(raw);
@@ -293,6 +301,13 @@ async function poll(){
 }
 async function init(){
  await refresh();
+ applyAppearance(prefs.appearance);
+ systemDark.addEventListener("change",()=>applyAppearance(prefs.appearance));
+ window.addEventListener("focus",()=>refresh().then(()=>applyAppearance(prefs.appearance)).catch(fail));
+ $("appearance").onchange=async()=>{
+  try{await prefer("appearance",$("appearance").value);applyAppearance(prefs.appearance)}
+  catch(e){applyAppearance(prefs.appearance);fail(e)}
+ };
  document.querySelector("nav").append(...tabs.map((name,i)=>action(name,()=>showTab(i))));
  for(const ext of ["pdb","cif","mmcif","pdbqt","map","mrc","sdf","mol","mol2","xyz","gz"])$("format").append(node("option",ext));
  for(const [source,q] of [["RCSB","4HHB"],["EMDB","EMD-1003"],["AlphaFold","P69905"],["PubChem","Aspirin"],["Zenodo","protein"]]){

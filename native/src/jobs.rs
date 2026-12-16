@@ -90,7 +90,31 @@ pub(crate) fn worker(project: Option<PathBuf>) -> Result<(PathBuf, PathBuf), Str
     Ok((root, python))
 }
 
-fn invoke(job: J, project: Option<PathBuf>) -> Result<J, String> {
+#[cfg(target_os = "macos")]
+fn bundled_files() -> Option<(PathBuf, PathBuf)> {
+    let exe = std::env::current_exe().ok()?;
+    let bin = exe.parent()?;
+    if !bin.ends_with("Contents/MacOS") {
+        return None;
+    }
+    let resources = bin.parent()?.join("Resources");
+    let python = resources.join("library/python/bin/python3.12");
+    let script = resources.join("properties/worker.py");
+    (python.is_file() && script.is_file()).then_some((python, script))
+}
+
+fn worker_command(action: &str, project: Option<PathBuf>) -> Result<Command, String> {
+    #[cfg(target_os = "macos")]
+    if matches!(action, "properties" | "report" | "bundle") {
+        if let Some((python, script)) = bundled_files() {
+            let mut cmd = Command::new(python);
+            cmd.current_dir(script.parent().unwrap())
+                .args(["-I", "-B", "-X", "utf8"]).arg(script);
+            return Ok(cmd);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = action;
     let (root, python) = worker(project)?;
     let mut cmd = Command::new(python);
     #[cfg(windows)]
@@ -98,9 +122,12 @@ fn invoke(job: J, project: Option<PathBuf>) -> Result<J, String> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let mut child = cmd
-        .current_dir(root)
-        .args(["-X", "utf8", "-c", include_str!("../worker.py")])
+    cmd.current_dir(root).args(["-X", "utf8", "-c", include_str!("../worker.py")]);
+    Ok(cmd)
+}
+
+fn invoke(job: J, project: Option<PathBuf>) -> Result<J, String> {
+    let mut child = worker_command(job["action"].as_str().unwrap_or_default(), project)?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -128,6 +155,7 @@ pub struct Jobs {
     pub(crate) history: std::collections::VecDeque<String>,
     pub(crate) rx: Option<mpsc::Receiver<Result<J, String>>>,
     pub status: String,
+    pub property_error: Option<String>,
     pub action: String,
     pub ligand: String,
     pub panel: String,
@@ -157,6 +185,10 @@ impl Jobs {
     pub fn runtime_panel(&mut self, ui: &mut Ui) {
         ui.heading("Local tools");
         ui.label("Built in   ·   Saved poses, 1IEP overlaps, coordinate preview and worksheet");
+        #[cfg(target_os = "macos")]
+        if bundled_files().is_some() {
+            ui.label("Bundled   ·   File inspection and RDKit properties");
+        }
         #[cfg(target_os = "macos")]
         ui.add_enabled_ui(!self.busy(), |ui| {
             crate::small(ui, "Worker jobs run code from the selected folder and its .venv/bin/python. Only choose a checkout you trust. This choice lasts until quit.");
@@ -228,6 +260,10 @@ impl Jobs {
         });
     }
     pub fn file(&mut self, action: &str, name: &str, data: &str) {
+        if action == "properties" {
+            self.props = J::Null;
+            self.property_error = None;
+        }
         self.submit(json!({"action":action,"name":name,"bytes":STANDARD.encode(data)}))
     }
     pub fn poll(&mut self, ctx: &egui::Context) -> Option<String> {
@@ -245,6 +281,9 @@ impl Jobs {
         self.history.truncate(10);
         let v = match msg {
             Err(e) => {
+                if self.action == "properties" {
+                    self.property_error = Some(e.clone());
+                }
                 self.status = e;
                 return None;
             }

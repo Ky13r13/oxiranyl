@@ -6,14 +6,22 @@ from pathlib import Path
 import sys
 from zipfile import ZipFile
 
-from chemflow import custom, studies
+# The Mac file worker is launched with -I and a fixed script inside the app.
+# Only its own packaged modules are added to the isolated interpreter.
+BUNDLED = sys.flags.isolated and "__file__" in globals()
+if BUNDLED:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+else:
+    from chemflow import custom, studies
 from chemflow.intake import records_from_bytes
 from chemflow.report import report_files
 
 
 def dispatch(job):
     action = job["action"]
-    if action in custom.TOOLS:
+    if BUNDLED and action not in ("report", "bundle", "properties"):
+        raise ValueError("Unsupported bundled file operation")
+    if not BUNDLED and action in custom.TOOLS:
         if action != "dock":
             return custom.execute(json.dumps(job).encode())
         model = json.loads(custom.execute(json.dumps(dict(job, action="structure")).encode()))

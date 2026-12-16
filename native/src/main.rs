@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod appearance;
 mod compute;
 mod density;
 mod data;
@@ -46,7 +47,7 @@ const SAMPLE: &str = include_str!("../../chemflow/web/Aster-01.mol");
 const BLUE: Color32 = Color32::from_rgb(0, 103, 206);
 const CANVAS: Color32 = Color32::from_rgb(245, 245, 247);
 const INK: Color32 = Color32::from_rgb(29, 29, 31);
-const MUTED: Color32 = Color32::from_rgb(80, 83, 90);
+
 fn install_fonts(ctx: &egui::Context) -> bool {
     #[cfg(target_os = "macos")]
     let (text, display) = {
@@ -93,20 +94,21 @@ fn small(ui: &mut Ui, s: &str) {
     ui.label(
         RichText::new(s)
             .size(13.)
-            .color(Color32::from_rgb(82, 93, 113)),
+            .color(appearance::muted(ui.visuals().dark_mode)),
     );
 }
 fn num(v: &J) -> f64 {
     v.as_f64().unwrap_or_default()
 }
-fn group() -> egui::Frame {
+fn group(ui: &Ui) -> egui::Frame {
     egui::Frame::new()
-        .fill(Color32::WHITE)
+        .fill(appearance::surface(ui.visuals().dark_mode))
         .inner_margin(18)
         .corner_radius(14)
 }
 
 struct App {
+    appearance: appearance::Appearance,
     display_font: bool,
     guide: bool,
     draft: usize,
@@ -152,31 +154,33 @@ impl App {
         let gpu = state.adapter.get_info();
         let thermal = std::env::args_os().any(|s| s == "--show-thermal");
         let adapter = format!("{:?}  ·  {}", gpu.backend, gpu.name);
-        cc.egui_ctx.set_theme(egui::Theme::Light);
+        let appearance = appearance::Appearance::new(&cc.egui_ctx);
         cc.egui_ctx.all_styles_mut(|s| {
-            s.visuals = egui::Visuals::light();
+            let dark = s.visuals.dark_mode;
+            let accent = if dark { Color32::from_rgb(118, 186, 255) } else { BLUE };
             s.spacing.item_spacing = egui::vec2(8., 9.);
             s.spacing.button_padding = egui::vec2(9., 6.);
             s.spacing.interact_size.y = 29.;
-            s.visuals.panel_fill = CANVAS;
-            s.visuals.extreme_bg_color = CANVAS;
-            s.visuals.faint_bg_color = Color32::from_rgb(249, 249, 251);
-            s.visuals.hyperlink_color = BLUE;
+            s.visuals.panel_fill = if dark { Color32::from_rgb(19, 23, 30) } else { CANVAS };
+            s.visuals.extreme_bg_color = s.visuals.panel_fill;
+            s.visuals.faint_bg_color = if dark { Color32::from_rgb(40, 46, 57) } else { Color32::from_rgb(249, 249, 251) };
+            s.visuals.hyperlink_color = accent;
             s.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(6);
             s.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
             s.visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
-            s.visuals.override_text_color = Some(Color32::from_rgb(30, 34, 42));
-            s.visuals.selection.bg_fill = Color32::from_rgb(217, 233, 253);
-            s.visuals.selection.stroke = egui::Stroke::new(1_f32, BLUE);
+            s.visuals.override_text_color = Some(if dark { Color32::from_rgb(233, 239, 248) } else { Color32::from_rgb(30, 34, 42) });
+            s.visuals.selection.bg_fill = if dark { Color32::from_rgb(40, 77, 117) } else { Color32::from_rgb(217, 233, 253) };
+            s.visuals.selection.stroke = egui::Stroke::new(1_f32, accent);
             s.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
             s.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
-            s.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(240, 243, 247);
-            s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(224, 235, 251);
+            s.visuals.widgets.inactive.weak_bg_fill = if dark { Color32::from_rgb(47, 55, 68) } else { Color32::from_rgb(240, 243, 247) };
+            s.visuals.widgets.hovered.weak_bg_fill = if dark { Color32::from_rgb(52, 76, 103) } else { Color32::from_rgb(224, 235, 251) };
             for t in [egui::TextStyle::Body, egui::TextStyle::Button] {
                 s.text_styles.get_mut(&t).unwrap().size = 14.;
             }
         });
         Self {
+            appearance,
             d: Data::new(),
             display_font: install_fonts(&cc.egui_ctx),
             guide: false,
@@ -232,8 +236,9 @@ impl App {
                 self.file = name;
                 self.source = text;
                 self.jobs.props = J::Null;
+                self.jobs.property_error = None;
                 self.jobs.report = J::Null;
-                self.jobs.status = format!("Opened {} · {} record(s)", self.file, self.records.len());
+                self.jobs.status = format!("Opened {}", self.file);
                 self.v.revision += 1;
                 self.v.reset();
             }
@@ -267,11 +272,9 @@ impl App {
                 ui.ctx().request_repaint();
             }
             small(ui, "ChemDraw · MDL V2000 · UTF-8 · up to 8 MiB");
-            if self.tab == 1 {
-                small(ui, "Drop a file here or use the Open shortcut (⌘O on Mac, Ctrl+O on Windows).");
-            }
+            small(ui, "Drop a file here or press Command+O on Mac, Ctrl+O on Windows.");
             if let Some(reason) = &self.file_error {
-                ui.colored_label(Color32::from_rgb(170, 42, 32),
+                ui.colored_label(appearance::error(ui.visuals().dark_mode),
                     format!("Could not open file. {reason}\nStill showing {}", self.file));
             }
             ui.horizontal_wrapped(|ui| {
@@ -361,17 +364,24 @@ impl App {
         });
     }
     fn header(&mut self, ctx: &egui::Context) {
+        let visuals = &ctx.style().visuals;
+        let canvas = visuals.panel_fill;
+        let surface = appearance::surface(visuals.dark_mode);
+        let ink = visuals.text_color();
+        let muted = appearance::muted(visuals.dark_mode);
+        let blue = visuals.hyperlink_color;
         let margin = ((ctx.screen_rect().width() * 0.04).clamp(20., 64.)) as i8;
         egui::TopBottomPanel::top("navigation")
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::WHITE)
+                    .fill(surface)
                     .inner_margin(egui::Margin::symmetric(margin, 6)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = if ui.available_width() < 1130. { 6. } else { 14. };
-                    if ui.add(egui::Button::new(RichText::new("Structure Library").size(13.).color(BLUE)).frame(false))
+                    if ui.available_width() < 1060. { ui.spacing_mut().button_padding.x = 3.; }
+                    ui.spacing_mut().item_spacing.x = if ui.available_width() < 1130. { 3. } else { 14. };
+                    if ui.add(egui::Button::new(RichText::new("Structure Library").size(13.).color(blue)).frame(false))
                         .on_hover_text("Open public structures, density maps and saved files").clicked() {
                         self.jobs.status = self.library.open(&self.jobs);
                     }
@@ -380,9 +390,9 @@ impl App {
                         let active = self.tab == k;
                         let response = ui.add(
                             egui::Button::new(RichText::new(TABS[k]).size(13.).color(if active {
-                                INK
+                                ink
                             } else {
-                                MUTED
+                                muted
                             }))
                             .frame(false),
                         );
@@ -394,11 +404,12 @@ impl App {
                             ui.painter().hline(
                                 response.rect.x_range(),
                                 y,
-                                egui::Stroke::new(1_f32, INK),
+                                egui::Stroke::new(1_f32, ink),
                             );
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.appearance.menu(ui, &mut self.jobs.status);
                         if ui
                             .add(egui::Button::new(RichText::new("Guide").size(13.)).frame(false))
                             .clicked()
@@ -409,9 +420,9 @@ impl App {
                             .add(
                                 egui::Button::new(
                                     RichText::new("Compute").size(13.).color(if self.tab == 7 {
-                                        BLUE
+                                        blue
                                     } else {
-                                        MUTED
+                                        muted
                                     }),
                                 )
                                 .frame(false),
@@ -435,27 +446,27 @@ impl App {
             return;
         }
         egui::TopBottomPanel::top("study-heading")
-            .frame(egui::Frame::new().fill(CANVAS).inner_margin(egui::Margin{left:margin,right:margin,top:12,bottom:9}))
+            .frame(egui::Frame::new().fill(canvas).inner_margin(egui::Margin{left:margin,right:margin,top:12,bottom:9}))
             .show(ctx,|ui|{
                 let old=self.system;
                 ui.spacing_mut().item_spacing.y=2.;
                 ui.horizontal(|ui|{
                     ui.scope(|ui|{
-                        ui.visuals_mut().override_text_color=Some(BLUE);
-                        ui.visuals_mut().widgets.inactive.weak_bg_fill=CANVAS;
+                        ui.visuals_mut().override_text_color=Some(blue);
+                        ui.visuals_mut().widgets.inactive.weak_bg_fill=canvas;
                         ui.spacing_mut().button_padding.x=0.;
-                        egui::ComboBox::from_id_salt("system").width(205.).selected_text(RichText::new(SYSTEMS[self.system]).color(BLUE).size(14.)).show_ui(ui,|ui|{
+                        egui::ComboBox::from_id_salt("system").width(205.).selected_text(RichText::new(SYSTEMS[self.system]).color(blue).size(14.)).show_ui(ui,|ui|{
                             for (k,n) in SYSTEMS.iter().enumerate(){ui.selectable_value(&mut self.system,k,*n);}
                         });
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                         if self.system!=4||self.custom.is_some(){
-                            if ui.add(egui::Button::new(RichText::new("Export results").size(14.).color(BLUE)).frame(false)).clicked(){
+                            if ui.add(egui::Button::new(RichText::new("Export results").size(14.).color(blue)).frame(false)).clicked(){
                                 let data=match self.system{0=>&self.d.cp,1=>&self.d.cf,2=>&self.d.abl,3=>&self.d.tv,_=>&self.jobs.custom};
                                 self.jobs.status=save("study.json",&serde_json::to_vec_pretty(data).unwrap())
                             }
                         }
-                        if self.system!=4 && ui.add(egui::Button::new(RichText::new("New study").size(14.).color(BLUE)).fill(Color32::WHITE)).clicked(){self.system=4}
+                        if self.system!=4 && ui.add(egui::Button::new(RichText::new("New study").size(14.).color(blue)).fill(surface)).clicked(){self.system=4}
                     });
                 });
                 if old!=self.system{
@@ -472,7 +483,7 @@ impl App {
                     3=>("CP-17 in the Tv20S proteasome","Trichomonas vaginalis   ·   8P0T   ·   Deposited covalent adduct"),
                     _=>("New study","Public or synthetic inputs   ·   Session results stay separate from benchmarks")
                 };
-                let mut label=RichText::new(heading).size(31.).color(INK);
+                let mut label=RichText::new(heading).size(31.).color(ink);
                 if self.display_font{label=label.family(egui::FontFamily::Name("display".into()));}
                 ui.label(label);small(ui,meta);
             });
@@ -609,7 +620,7 @@ impl App {
                     let dist = a.distance(*b);
                     ui.label(format!("{label}    {dist:.2} Å"));
                     if dist < 1. {
-                        ui.colored_label(Color32::DARK_RED, "Severe overlap with the reference");
+                        ui.colored_label(appearance::error(ui.visuals().dark_mode), "Severe overlap with the reference");
                     }
                 }
                 ui.checkbox(&mut self.v.guides, "Show distance guides");
@@ -916,6 +927,15 @@ impl App {
     fn properties(&mut self, ui: &mut Ui) {
         title(ui, "Molecular properties");
         self.files(ui);
+        if self.file_error.is_some() {
+            if ui.button("Continue with the previous structure").clicked() {
+                self.file_error = None;
+                self.jobs.status.clear();
+            }
+            return;
+        }
+        let record = &self.records[self.record];
+        ui.label(format!("{} atoms   ·   {} bonds", record.xyz.len(), record.bonds.len()));
         if ui
             .add_enabled(!self.jobs.busy(), egui::Button::new("Calculate properties"))
             .clicked()
@@ -924,11 +944,21 @@ impl App {
         }
         let obj = &self.jobs.props;
         if obj.is_null() {
-            small(ui,"The optional RDKit worker provides molecular descriptors and offline reference matches.");
+            if let Some(reason) = &self.jobs.property_error {
+                ui.colored_label(appearance::error(ui.visuals().dark_mode), reason);
+            } else if self.jobs.busy() && self.jobs.action == "properties" {
+                ui.spinner();
+                ui.label("Calculating offline…");
+            } else {
+                small(ui,"Choose Calculate properties for RDKit descriptors and offline reference matches.");
+            }
             return;
         }
         let rec = &obj["records"][self.record];
         ui.label(rec["status"].as_str().unwrap_or_default());
+        if let Some(reason) = rec["reason"].as_str() {
+            ui.colored_label(appearance::error(ui.visuals().dark_mode), reason);
+        }
         if let Some(values) = rec["values"].as_object() {
             egui::Grid::new("props")
                 .striped(true)
@@ -1022,11 +1052,14 @@ fn pose_rows(ui: &mut Ui, runs: &[J], index: &mut usize, metric: Option<&str>) {
         });
 }
 impl eframe::App for App {
-    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        CANVAS.to_normalized_gamma_f32()
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
     }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if self.tab == 1 && !self.jobs.busy() && self.capture.is_none() {
+        if self.capture.is_none() {
+            self.appearance.sync(ctx);
+        }
+        if matches!(self.tab, 1 | 2) && !self.jobs.busy() && self.capture.is_none() {
             let dropped = ctx.input(|i| i.raw.dropped_files.clone());
             if !dropped.is_empty() {
                 match dropped.as_slice() {
@@ -1061,6 +1094,7 @@ impl eframe::App for App {
         }
         self.render_check(ctx);
         self.header(ctx);
+        let canvas = ctx.style().visuals.panel_fill;
         egui::Window::new("Oxiranyl guide").open(&mut self.guide).default_width(440.).show(ctx,|ui|{
             ui.heading("Structure Library");
             ui.label("Open Structure Library for public models, maps and datasets. Search 4HHB or EMD-1003, select a record, then Preview or Download. Save record stores metadata only. Use My Library for offline files.");
@@ -1069,14 +1103,14 @@ impl eframe::App for App {
             ui.label("CP-17 edits load saved searches. Carfilzomib distance guides use the reacted positions in CP-17. Choose the experimental study to inspect its deposited bonds.");
             ui.heading("Work with your own files");
             ui.label("Open MOL or SDF in Workspace. Use Properties for descriptors, or Stoichiometry to review a reaction and export CSV. New study accepts fitted atomic models and a reviewed rigid receptor for docking.");
-            ui.label("Calculations need the installed chemistry workers. Export results before closing. See Validation for evidence and Compute for diagnostics.");
+            ui.label("Use Theme for Light, Dark or Follow system. On Mac the installer includes offline file inspection and RDKit properties. Export results before closing. See Validation for evidence and Compute for diagnostics.");
         });
         egui::TopBottomPanel::bottom("status")
-            .frame(egui::Frame::new().fill(CANVAS).inner_margin(10))
+            .frame(egui::Frame::new().fill(canvas).inner_margin(10))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if !self.jobs.status.is_empty() {
-                        ui.label(RichText::new(&self.jobs.status).color(BLUE));
+                        ui.label(RichText::new(&self.jobs.status).color(ui.visuals().hyperlink_color));
                     }
                     small(ui, &self.adapter);
                     if self.tab == 0 {
@@ -1095,12 +1129,12 @@ impl eframe::App for App {
                 .resizable(true)
                 .default_width(385.)
                 .width_range(310.0..=520.)
-                .frame(egui::Frame::new().fill(CANVAS).inner_margin(16))
+                .frame(egui::Frame::new().fill(canvas).inner_margin(16))
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt(self.tab)
                         .show(ui, |ui| {
-                            group().show(ui, |ui| {
+                            group(ui).show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
                                 match self.tab {
                                     0 => self.dock_controls(ui),
@@ -1127,9 +1161,9 @@ impl eframe::App for App {
                 });
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(CANVAS).inner_margin(16))
+            .frame(egui::Frame::new().fill(canvas).inner_margin(16))
             .show(ctx, |ui| {
-                group().show(ui, |ui| {
+                group(ui).show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     if self.tab <= 1 {
                         self.scene(ui);

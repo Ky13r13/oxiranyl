@@ -18,3 +18,28 @@ p,small,#messages,footer{color:#5d6878;line-height:1.5}p,footer,#messages{font-s
 @media(max-width:760px){main{display:block;overflow:auto}aside,section{margin-bottom:8px}nav{display:flex;overflow:auto}nav button{white-space:nowrap}header{font-size:12px;padding:4px}.handle{display:none}#viewer{min-height:600px}}
 
 #context{position:fixed;z-index:20;padding:6px;background:white;border-radius:12px;box-shadow:0 4px 24px #1a284035}#context button{display:block;width:100%;text-align:left;margin:3px 0}
+
+/* Keep semantic colors in the viewer and switch the surrounding workspace. */
+header label > #appearance{display:inline-block;width:auto;margin:0 6px 0 2px}
+:root[data-theme="dark"]{
+ color-scheme:dark;color:#e9eff8;background:#13171e;
+ --blue:#76baff;--line:#394352;--surface:#20252e;--control:#2f3744;
+ --hover:#344c67;--muted:#b7c3d4;--tint:#23364c
+}
+:root[data-theme="dark"] :is(header,footer,aside:not(#side),section,dialog,#context,#viewer.big){
+ background:var(--surface);color:inherit
+}
+:root[data-theme="dark"] :is(p,small,h3,summary,label,dt,footer,#messages){color:var(--muted)}
+:root[data-theme="dark"] :is(button,.link,th){background:var(--control);color:inherit}
+:root[data-theme="dark"] :is(input,textarea,select,.file,#scene){background:#151b25;color:#e9eff8}
+:root[data-theme="dark"] :is(th,td){border-color:var(--line)}
+:root[data-theme="dark"] :is(button.on,.selected,#suggestions,.tag){background:var(--tint)}
+:root[data-theme="dark"] :is(.link,button.on,.tag,#examples button){color:var(--blue)}
+:root[data-theme="dark"] :is(nav,#collections) button:not(.on){background:transparent}
+:root[data-theme="dark"] #examples button{background:var(--surface);border-color:#41638a}
+:root[data-theme="dark"] :is(button,.link,tbody tr,.card,#examples button,nav button,#collections button):hover{background:var(--hover)}
+:root[data-theme="dark"] button.primary{background:#1968bd;color:white}
+:root[data-theme="dark"] button.primary:hover{background:#2375cc}
+:root[data-theme="dark"] :focus-visible{outline:2px solid var(--blue)}
+@media(max-width:980px){header{padding:0 8px;font-size:13px}header label > #appearance{max-width:110px}}
+@media(max-width:760px){body{grid-template-rows:auto minmax(0,1fr) 44px}header{flex-wrap:wrap;padding:8px}}

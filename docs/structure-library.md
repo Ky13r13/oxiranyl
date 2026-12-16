@@ -4,11 +4,17 @@ Open **Applications → Oxiranyl**. Choose **Docking** to explore saved poses or
 
 Use public or synthetic examples in this edition. The library stores its files locally. Searching sends your query to the selected public providers. Loading a thumbnail or preview requests that public resource. No local structure bytes, notes or tags are sent to those providers.
 
-## Open a ChemDraw file in Workspace
+## Choose a theme
 
-In Oxiranyl 0.3.1 choose **Workspace → Open MOL / SDF** or press **⌘O** in Workspace. You can also drop one local file onto Workspace. Choose an MDL V2000 MOL or SDF file in UTF-8 up to 8 MiB. An empty title is fine. Check **Viewing** and the atom count after opening. If a file fails, the reason appears by the Open button and the previous structure stays visible.
+Use **Theme** at the upper right. **Light** and **Dark** stay fixed. **Follow system** follows the Mac appearance by default. The desktop app and Structure Library share this choice. Switch back to the other window to refresh it. The pose score scale keeps its scientific colors.
+
+## Open a ChemDraw file
+
+In Oxiranyl 0.3.2 select **Workspace** or **Properties** and choose **Open MOL / SDF**, press **⌘O**, or drop one local file onto that tab. Choose an MDL V2000 MOL or SDF file in UTF-8 up to 8 MiB. An empty title is fine. Check **Viewing** and the atom count after opening. If a file fails, the reason appears by the Open button and the previous structure stays visible.
 
 The preview displays the supplied coordinates. A 2D drawing stays planar. For V3000 or native ChemDraw documents, preserve the original and use a V2000 copy only after checking that the export retains the intended chemistry. For a local catalog copy, use **Structure Library → Import files**. A single MOL import opens its preview automatically.
+
+To calculate descriptors, select **Properties**, verify the displayed filename and atom count, then click **Calculate properties**. The packaged Mac app runs RDKit locally. No project selection is needed. Opening a file and calculating are separate steps. For SDF, select the desired record. If a calculation is rejected, read the reason before proceeding. The strict inspection and descriptor parser can reject a previewable structure, including extra property blocks. Keep the original unchanged. The descriptor checks cover synthetic examples only.
 
 ## 1. See the thermal cloud
 

@@ -367,7 +367,7 @@ pub fn assays(ui: &mut Ui, bbb: bool, data: &J) {
                             egui::vec2(side, side + 26.),
                             egui::Sense::hover(),
                         );
-                        ui.painter().rect_filled(rect, 8., crate::CANVAS);
+                        ui.painter().rect_filled(rect, 8., ui.visuals().panel_fill);
                         let plot = egui::Rect::from_min_max(
                             rect.min + egui::vec2(47., 35.),
                             rect.max - egui::vec2(19., 52.),
@@ -379,7 +379,7 @@ pub fn assays(ui: &mut Ui, bbb: bool, data: &J) {
                             )
                         };
                         use egui::{vec2, Align2, Color32, FontId, Stroke};
-                        let ink = Color32::from_rgb(63, 73, 91);
+                        let ink = ui.visuals().text_color();
                         let paint = ui.painter();
                         paint.text(
                             plot.left_top() - vec2(0., 12.),
@@ -395,7 +395,7 @@ pub fn assays(ui: &mut Ui, bbb: bool, data: &J) {
                             FontId::proportional(13.),
                             ink,
                         );
-                        let line = Stroke::new(1_f32, Color32::from_rgb(222, 227, 235));
+                        let line = Stroke::new(1_f32, ui.visuals().widgets.noninteractive.bg_stroke.color);
                         for tick in 0..=5 {
                             let t = tick as f32 / 5.;
                             paint.line_segment([pt(t, 0.), pt(t, 1.)], line);
@@ -432,11 +432,11 @@ pub fn assays(ui: &mut Ui, bbb: bool, data: &J) {
                             if let Some(prev) = last {
                                 ui.painter().line_segment(
                                     [prev, p],
-                                    egui::Stroke::new(1.5_f32, crate::BLUE),
+                                    egui::Stroke::new(1.5_f32, ui.visuals().hyperlink_color),
                                 );
                             }
                             last = Some(p);
-                            ui.painter().circle_filled(p, 3.4, crate::BLUE);
+                            ui.painter().circle_filled(p, 3.4, ui.visuals().hyperlink_color);
                             ui.interact(
                                 egui::Rect::from_center_size(p, egui::vec2(13., 13.)),
                                 ui.id().with((name, bin["bin"].to_string())),
