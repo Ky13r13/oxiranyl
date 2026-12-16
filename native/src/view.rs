@@ -39,6 +39,7 @@ pub struct View {
     rx: mpsc::Receiver<Reply>,
     protein: Option<Draw>,
     ligand: Option<Draw>,
+    volume: Option<wgpu::BindGroup>,
     stamp: String,
     pub status: String,
     pub revision: u64,
@@ -92,6 +93,7 @@ impl View {
             rx,
             protein: None,
             ligand: None,
+            volume: None,
             stamp: String::new(),
             status: String::new(),
             revision: 0,
@@ -156,6 +158,7 @@ impl View {
         stamp: String,
         mol: &Molecule,
         overlay: Option<&Molecule>,
+        comparison: Option<crate::orientations::Comparison<'_>>,
     ) {
         let full = self.full && model.is_some();
         let (origin, radius) = if full {
@@ -212,9 +215,24 @@ impl View {
         );
         if self.stamp != stamp {
             let mut mesh = Mesh::default();
-            mol.draw(&mut mesh, false, self.guides);
+            self.volume = comparison
+                .as_ref()
+                .filter(|c| c.cloud)
+                .and_then(|c| c.volume())
+                .map(|v| self.renderer.upload_volume(&v));
+            let tint = comparison
+                .as_ref()
+                .and_then(|c| c.draw_traces(&mut mesh, mol));
+            if comparison.as_ref().is_none_or(|c| c.selected_visible) {
+                mol.draw_tinted(&mut mesh, false, self.guides, tint);
+            }
             if let Some(other) = overlay.filter(|_| self.overlay) {
-                other.draw(&mut mesh, true, self.guides)
+                other.draw_tinted(
+                    &mut mesh,
+                    true,
+                    self.guides,
+                    tint.map(|_| Vec3::new(0.84, 0.30, 0.64)),
+                )
             }
             self.ligand = self.renderer.upload(&mesh);
             self.stamp = stamp;
@@ -226,7 +244,16 @@ impl View {
             .chain(self.ligand.iter())
             .cloned()
             .collect();
-        self.camera
-            .show(ui, &self.renderer, draws, origin, radius, !full);
+        let opacity = comparison.as_ref().map_or(0., |c| c.opacity);
+        self.camera.show(
+            ui,
+            &self.renderer,
+            draws,
+            self.volume.clone(),
+            opacity,
+            origin,
+            radius,
+            !full,
+        );
     }
 }

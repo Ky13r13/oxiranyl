@@ -166,6 +166,16 @@ class StudyTests(unittest.TestCase):
                 conn.close()
 
         request("docking/report", 404)
+        snapshot = json.loads(request("docking/snapshot", 200))
+        self.assertEqual(len(snapshot["results"]["runs"]), 6)
+        pocket = json.loads(request("docking/snapshot-pocket", 200))
+        inputs = json.loads(Path("chemflow/public-inputs.json").read_text())
+        self.assertEqual(pocket["sha256"], inputs[RECEPTOR]["sha256"])
+        self.assertEqual({row[0] for row in pocket["rows"]}, {"A"})
+        with patch("chemflow.gui.sha256") as checksum:
+            checksum.return_value.hexdigest.return_value = "changed"
+            request("docking/snapshot-pocket", 409)
+        request("docking/report", 404)
         self.result("20260101")
         for endpoint in ("report", "status"):
             response = request("docking/" + endpoint, 200)

@@ -19,12 +19,12 @@ iconutil -c icns "$stage/Oxiranyl.iconset" -o "$bundle/Contents/Resources/Oxiran
 
 # Compile the same MSL used at runtime even on a headless runner.
 check_shaders() {
-    local developer
+    local developer source="$1"
     for developer in "$(xcode-select -p)" /Applications/Xcode_16*.app/Contents/Developer; do
         [[ -d "$developer" ]] || continue
-        if DEVELOPER_DIR="$developer" xcrun -sdk macosx metal -c native/src/compute/kernels.metal -o "$stage/check.air" 2>"$stage/shader.log"; then
+        if DEVELOPER_DIR="$developer" xcrun -sdk macosx metal -c "$source" -o "$stage/check.air" 2>"$stage/shader.log"; then
             test -s "$stage/check.air"
-            echo "Compiled Metal compute shaders"
+            echo "Compiled Metal shaders from $(basename "$source")"
             return 0
         fi
     done
@@ -35,7 +35,8 @@ check_shaders() {
     fi
     echo "Metal compiler unavailable. Runtime compilation requires a Metal device."
 }
-check_shaders
+check_shaders native/src/compute/kernels.metal
+export OXIRANYL_DENSITY_MSL="$stage/density.metal"
 target=aarch64-apple-darwin
 args=(--locked --release --target "$target" --manifest-path native/Cargo.toml)
 if [[ "$(uname -m)" == arm64 ]]; then
@@ -44,6 +45,8 @@ else
     # Execute the same UI and data tests on the host, then link the arm64 binary.
     CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --manifest-path native/Cargo.toml -- --nocapture
 fi
+test -s "$OXIRANYL_DENSITY_MSL"
+check_shaders "$OXIRANYL_DENSITY_MSL"
 cargo build "${args[@]}"
 install -m 755 "$CARGO_TARGET_DIR/$target/release/oxiranyl" "$exe"
 archs=$(lipo -archs "$exe")

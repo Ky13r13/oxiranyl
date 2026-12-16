@@ -1,6 +1,7 @@
 """Loopback-only, in-memory adapter for the offline inspector."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
+from hashlib import sha256
 import json
 from pathlib import Path
 from urllib.parse import unquote
@@ -71,6 +72,19 @@ class Workspace(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get("Host") != self.server.authority:
             return self.reply(b"Local requests only", status=403)
+        if self.path == "/studies/docking/snapshot":
+            snapshot = WEB.parents[1] / "native" / "data" / "docking.json"
+            if not snapshot.is_file():
+                return self.reply(b"No bundled poses available.", status=404)
+            return self.reply(snapshot.read_bytes(), "application/json")
+        if self.path == "/studies/docking/snapshot-pocket":
+            source = WEB.parents[1] / "native" / "data" / "abl.json"
+            if not source.is_file():
+                return self.reply(b"Bundled pocket unavailable.", status=404)
+            data = source.read_bytes()
+            if sha256(data).hexdigest() != "ca37e1f14903529c0e44e62dd162fffc099b6a492772a817700f8cb30cd0a57d":
+                return self.reply(b"Bundled pocket checksum mismatch.", status=409)
+            return self.reply(data, "application/json")
         for study in studies.ENVIRONMENTS:
             if self.path == f"/studies/{study}/status":
                 return self.reply(json.dumps(self.server.jobs.status(study)).encode(), "application/json")
