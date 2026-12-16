@@ -27,6 +27,19 @@ class StudyTests(unittest.TestCase):
             path.with_name("exit.txt").write_text(status)
         return path
 
+    def test_platform_interpreter_paths(self):
+        for platform, relative in (("darwin", "bin/python"), ("linux", "bin/python"),
+                                   ("win32", "Scripts/python.exe")):
+            with self.subTest(platform=platform), patch.object(studies.sys, "platform", platform):
+                for study, folder in studies.ENVIRONMENTS.items():
+                    expected = self.home / folder / relative
+                    self.assertEqual(studies.python(study), expected)
+                    self.assertFalse(studies.Jobs().status(study)["available"])
+                    expected.parent.mkdir(parents=True, exist_ok=True)
+                    expected.touch()
+                    self.assertTrue(studies.Jobs().status(study)["available"])
+                    expected.unlink()
+
     def test_only_completed_runs(self):
         self.assertIsNone(studies.latest("docking"))
         good = self.result("20260101")

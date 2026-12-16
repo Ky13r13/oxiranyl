@@ -5,6 +5,7 @@ mod jobs;
 mod lab;
 mod mesh;
 mod render;
+mod sterics;
 mod view;
 
 use data::{read_mols, Data, Molecule};
@@ -115,6 +116,7 @@ struct App {
     edit: usize,
     site: usize,
     jobs: Jobs,
+    sterics: sterics::Inspector,
     source: String,
     file: String,
     records: Vec<Molecule>,
@@ -173,6 +175,7 @@ impl App {
             trial: 0,
             edit: 0,
             site: 0,
+            sterics: Default::default(),
             jobs: Jobs {
                 center: [134.782, 167.762, 171.667],
                 size: 24.,
@@ -403,6 +406,7 @@ impl App {
                     });
                 });
                 if old!=self.system{
+                    self.sterics.clear_selection();
                     self.pose=0;self.trial=0;self.v.reset();self.v.overlay=false;
                     self.show_field=false; self.jobs.confirmed=false;
                     if !self.jobs.busy(){self.jobs.status.clear()}
@@ -532,6 +536,12 @@ impl App {
                     "Contact recall   {:.1}%",
                     num(&poses[self.pose]["recall"]) * 100.
                 ));
+                if self.show_field && !self.iso {
+                    small(ui, "Turn off the probe slice to inspect steric overlaps in 3D.");
+                    self.sterics.clear_selection();
+                } else {
+                    self.sterics.show(ui, &self.d, (self.trial, self.pose), &mut self.jobs.status);
+                }
                 ui.checkbox(&mut self.v.overlay, "Overlay crystal ligand");
                 ui.checkbox(&mut self.stretch, "MMFF94 bond stretch");
                 if self.stretch {
@@ -736,6 +746,7 @@ impl App {
                 );
                 let mut ligand =
                     Molecule::from(v, &v["runs"][self.trial]["poses"][self.pose]["xyz"]);
+                ligand.marker = self.sterics.marker((self.trial, self.pose), &self.d);
                 if self.stretch {
                     ligand.stretch = ligand.stretch_penalties(&v["bonds"])
                 }
@@ -761,12 +772,13 @@ impl App {
         };
         self.v.toolbar(ui, focus.is_some());
         let stamp = format!(
-            "{}/{}/{}/{}/{}",
+            "{}/{}/{}/{}/{}/{:?}",
             self.pose,
             self.edit,
             self.site,
             self.trial,
-            (self.stretch as u8) + 2 * (self.compare_parent as u8)
+            (self.stretch as u8) + 2 * (self.compare_parent as u8),
+            m.marker
         );
         self.v.render(
             ui,
@@ -832,6 +844,7 @@ impl App {
         ui.collapsing("Methods and full record", |ui| report(ui, obj));
     }
     fn compute(&mut self, ui: &mut Ui) {
+        self.jobs.runtime_panel(ui);
         title(ui, "Rendering and compute");
         ui.label(&self.adapter);
         ui.label(&self.v.status);

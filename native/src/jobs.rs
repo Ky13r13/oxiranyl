@@ -34,13 +34,15 @@ pub fn pick(ext: &[&str], limit: u64) -> Result<Option<(String, String)>, String
         s,
     )))
 }
-fn invoke(job: J) -> Result<J, String> {
+fn worker(project: Option<PathBuf>) -> Result<(PathBuf, PathBuf), String> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = project;
     // A downloaded app must never discover executable Python code by walking
     // upwards through Downloads or a mounted disk image.
     #[cfg(target_os="macos")]
-    let root=std::env::var_os("OXIRANYL_PROJECT").map(PathBuf::from)
+    let root = project.or_else(|| std::env::var_os("OXIRANYL_PROJECT").map(PathBuf::from))
         .filter(|p|p.is_absolute() && p.join("chemflow/custom.py").is_file() && p.join("native/Cargo.toml").is_file())
-        .ok_or("This action requires a trusted project checkout and isolated Python tools. See the Apple Silicon section of docs/native.md.")?;
+        .ok_or("Choose a trusted Oxiranyl checkout in Compute to use optional tools.")?;
     #[cfg(not(target_os = "macos"))]
     let root = std::env::current_exe()
         .ok()
@@ -72,6 +74,14 @@ fn invoke(job: J) -> Result<J, String> {
             })
         }
     };
+    if !python.is_file() {
+        return Err("Missing project Python interpreter. See Compute for worker requirements.".into());
+    }
+    Ok((root, python))
+}
+
+fn invoke(job: J, project: Option<PathBuf>) -> Result<J, String> {
+    let (root, python) = worker(project)?;
     let mut cmd = Command::new(python);
     #[cfg(windows)]
     {
@@ -103,6 +113,9 @@ fn invoke(job: J) -> Result<J, String> {
 }
 #[derive(Default)]
 pub struct Jobs {
+    pub(crate) project: Option<PathBuf>,
+    pub(crate) started: Option<std::time::Instant>,
+    pub(crate) history: std::collections::VecDeque<String>,
     pub(crate) rx: Option<mpsc::Receiver<Result<J, String>>>,
     pub status: String,
     pub action: String,
@@ -128,7 +141,64 @@ pub struct Jobs {
     pub benchmark: J,
 }
 pub const PROBES: [&str; 5] = ["C_H", "C_P", "N_A", "N_D", "O_A"];
+const VINA_NOTICE: &str = "New docking runs require the pinned Windows Vina executable. Saved 1IEP overlaps work locally without it.";
+
 impl Jobs {
+    pub fn runtime_panel(&mut self, ui: &mut Ui) {
+        ui.heading("Local tools");
+        ui.label("Built in   ·   Saved poses, 1IEP overlaps, coordinate preview and worksheet");
+        #[cfg(target_os = "macos")]
+        ui.add_enabled_ui(!self.busy(), |ui| {
+            crate::small(ui, "Worker jobs run code from the selected folder and its .venv/bin/python. Only choose a checkout you trust. This choice lasts until quit.");
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Choose trusted project…").clicked() {
+                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                        self.project = Some(folder);
+                        self.confirmed = false;
+                        self.status.clear();
+                    }
+                }
+                if self.project.is_some() && ui.button("Use launch settings").clicked() {
+                    self.project = None;
+                    self.confirmed = false;
+                    self.status.clear();
+                }
+            });
+        });
+        match worker(self.project.clone()) {
+            Ok(_) => { ui.label("Project interpreter found"); }
+            Err(message) => { ui.label(message); }
+        }
+        let root = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")));
+        if let Some(base) = root {
+            let path = if cfg!(windows) { "Scripts/python.exe" } else { "bin/python" };
+            for (name, folder) in [("Custom studies", "tv-prep-313"),
+                ("Docking benchmark", "dock-313"), ("BBB and SAR", "bbb-313")] {
+                let found = base.join("Oxiranyl").join(folder).join(path).is_file();
+                ui.label(format!("{name}   ·   {folder}   ·   {}",
+                    if found { "interpreter found" } else { "missing interpreter" }));
+            }
+        }
+        crate::small(ui, "File checks only. Packages, external programs and study inputs remain unverified.");
+        if !cfg!(windows) {
+            ui.label(VINA_NOTICE);
+        }
+        ui.separator();
+        ui.heading("Worker activity");
+        if let Some(start) = self.started {
+            ui.label(format!("Running   ·   {}   ·   {} s", self.action, start.elapsed().as_secs()));
+        } else {
+            ui.label("Idle");
+        }
+        if !self.history.is_empty() {
+            ui.collapsing("Recent jobs", |ui| {
+                for line in &self.history {
+                    ui.label(line);
+                }
+            });
+        }
+    }
     pub fn busy(&self) -> bool {
         self.rx.is_some()
     }
@@ -141,8 +211,10 @@ impl Jobs {
         self.rx = Some(rx);
         self.status = "Running…".to_string();
         self.confirmed = false;
+        self.started = Some(std::time::Instant::now());
+        let project = self.project.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(invoke(job));
+            let _ = tx.send(invoke(job, project));
         });
     }
     pub fn file(&mut self, action: &str, name: &str, data: &str) {
@@ -157,6 +229,10 @@ impl Jobs {
             _ => Err("Worker stopped".into()),
         };
         self.rx = None;
+        let seconds = self.started.take().map(|t| t.elapsed().as_secs_f32()).unwrap_or_default();
+        let outcome = if msg.is_ok() { "Completed" } else { "Failed" };
+        self.history.push_front(format!("{}   ·   {outcome}   ·   {seconds:.1} s", self.action));
+        self.history.truncate(10);
         let v = match msg {
             Err(e) => {
                 self.status = e;
@@ -196,6 +272,13 @@ impl Jobs {
             _ => "SAR regression",
         });
         ui.label("Public or synthetic inputs only. Requires the isolated study tools.");
+        if action == "dock" && !cfg!(windows) {
+            ui.label(VINA_NOTICE);
+        }
+        if let Err(message) = worker(self.project.clone()) {
+            ui.label(message);
+            return;
+        }
         ui.add_enabled_ui(!self.busy(), |ui| {
             let mut edited = false;
             if action == "dock" {
@@ -315,7 +398,7 @@ impl Jobs {
                 .add_enabled(
                     self.confirmed
                         && !self.ligand.trim().is_empty()
-                        && (action != "dock" || !self.rigid.is_empty()),
+                        && (action != "dock" || (cfg!(windows) && !self.rigid.is_empty())),
                     egui::Button::new("Run study"),
                 )
                 .clicked()
@@ -347,6 +430,10 @@ impl Jobs {
     }
     pub fn pilot(&mut self, ui: &mut Ui, kind: &str) {
         ui.collapsing("Run public benchmark", |ui| {
+            if kind == "docking" && !cfg!(windows) {
+                ui.label(VINA_NOTICE);
+                return;
+            }
             ui.label("The new run is separate from the bundled snapshot.");
             if ui
                 .add_enabled(
@@ -389,8 +476,30 @@ pub fn report(ui: &mut Ui, obj: &J) {
 fn synthetic_pipe() {
     let source = include_bytes!("../../examples/pair.sdf");
     let result =
-        invoke(json!({"action":"report","name":"pair.sdf","bytes":STANDARD.encode(source)}))
+        invoke(json!({"action":"report","name":"pair.sdf","bytes":STANDARD.encode(source)}), None)
             .unwrap();
     assert_eq!(list(&result["records"]).len(), 2);
-    assert!(invoke(json!({"action":"bbb","confirmed":false})).is_err());
+    assert!(invoke(json!({"action":"bbb","confirmed":false}), None).is_err());
+}
+
+#[test]
+fn session_history_is_bounded_and_does_not_record_payloads() {
+    let mut jobs = Jobs::default();
+    let ctx = egui::Context::default();
+    jobs.action = "report".into();
+    for i in 0..12 {
+        let (tx, rx) = mpsc::channel();
+        jobs.rx = Some(rx);
+        jobs.started = Some(std::time::Instant::now());
+        tx.send(if i == 11 { Err("example failure".into()) }
+            else { Ok(json!({"name":"example data"})) }).unwrap();
+        jobs.poll(&ctx);
+        assert!(!jobs.busy());
+        assert!(jobs.started.is_none());
+    }
+    assert_eq!(jobs.history.len(), 10);
+    assert!(jobs.history[0].contains("Failed"));
+    assert!(jobs.history[1].contains("Completed"));
+    assert!(jobs.history.iter().all(|line| !line.contains("example")));
+    assert_eq!(jobs.report["name"], "example data");
 }

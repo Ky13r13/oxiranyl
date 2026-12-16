@@ -117,6 +117,6 @@ Read report.json or the same data in report.md. Compare sha256 with Get-FileHash
 
 The inspect command covers layout only. Uninterpreted atom flags, symbols, valence, stereochemistry and chemical identity require specialist validation. No inhibition, cellular, ADMET, CNS or therapeutic conclusions follow. See [evidence and backlog](references.md), [decisions](docs/adr/README.md) and [verification](docs/review.md).
 
-## Planned macOS support
+## macOS runtime status
 
-The offline viewer uses browser APIs, bundled public display assets and system fonts. The macOS build is pending. The current Windows launchers, study environment paths in `chemflow/studies.py` and pinned Vina executable require platform-specific alternatives. Test the viewer, packaging and separate research environments on the target Mac before publishing a supported release. Keep generated study directories, local environments and private data out of the GitHub release.
+The [native Mac build](docs/native.md) includes saved studies. The [0.2 overlap inspector](docs/native.md#inspect-saved-overlaps-in-02) compares saved 1IEP poses with crystal geometry. Compute lists optional interpreter files. Benchmark interpreters now use platform-specific paths. The pinned Windows Vina executable still requires a Mac alternative. Test the viewer, packaging and separate research environments on the target Mac before publishing a supported release. Keep generated study directories, local environments and private data out of the GitHub release.

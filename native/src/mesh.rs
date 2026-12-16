@@ -148,12 +148,7 @@ impl Protein {
                 high = high.max(p);
                 s.atoms.push((
                     p,
-                    match sym {
-                        'O' => 1.52,
-                        'N' => 1.55,
-                        'S' => 1.8,
-                        _ => 1.70,
-                    },
+                    crate::sterics::display_radius(sym).unwrap_or(1.70),
                 ));
             }
         }

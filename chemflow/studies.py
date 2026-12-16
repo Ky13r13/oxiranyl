@@ -33,7 +33,7 @@ def validate(study):
 
 
 def python(study):
-    return HOME/ENVIRONMENTS[study]/"Scripts/python.exe"
+    return HOME/ENVIRONMENTS[study]/("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
 
 
 def execute(study, on_start=None):

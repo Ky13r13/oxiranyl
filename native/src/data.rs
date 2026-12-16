@@ -10,6 +10,8 @@ pub struct Data {
     pub cp: J,
     pub cf: J,
     pub abl: J,
+    pub abl_labels: Option<Vec<String>>,
+    pub abl_sha: J,
     pub bbb: J,
     pub sar: J,
     pub structures: [Arc<Protein>; 2],
@@ -44,6 +46,8 @@ impl Data {
             cp,
             cf,
             abl,
+            abl_labels: crate::sterics::labels(&receptor["rows"]),
+            abl_sha: receptor["sha256"].clone(),
             bbb,
             sar,
             structures,
@@ -89,6 +93,7 @@ pub struct Molecule {
     pub guides: Vec<(V, V)>,
     pub highlights: Vec<[usize; 2]>,
     pub stretch: Vec<f32>,
+    pub marker: Option<(V, V)>,
 }
 fn bonds(obj: &J) -> Vec<[usize; 2]> {
     list(&obj["bonds"])
@@ -167,6 +172,12 @@ impl Molecule {
             };
             m.cylinder(self.xyz[a], self.xyz[b], 0.188, c);
         }
+        if let Some((a, b)) = self.marker {
+            let pink = V::new(1., 0.06, 0.55);
+            m.sphere(a, 0.34, pink);
+            m.sphere(b, 0.34, pink);
+            m.cylinder(a, b, 0.09, pink);
+        }
         if show_guides {
             for &(a, b) in &self.guides {
                 m.sphere(a, 0.32, TEAL);
@@ -239,6 +250,7 @@ fn public_inputs() {
     let d = Data::new();
     assert_eq!(d.structures[0].atoms.len(), 47550);
     assert_eq!(d.structures[1].atoms.len(), 2229);
+    assert_eq!(d.abl_labels.as_ref().unwrap().len(), 2229);
     let p = d.cf_pose(0);
     assert_eq!(p.xyz.len(), 52);
     assert!((p.guides[0].0.distance(p.guides[0].1) - 11.963).abs() < 0.001);
