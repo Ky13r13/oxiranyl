@@ -188,3 +188,47 @@ mod tests {
         assert_eq!(single.samples[single.samples.len() / 2], [1., 1.]);
     }
 }
+
+#[test]
+fn direct_gaussian_reference() {
+    let poses = [
+        (vec![Vec3::new(-0.71,0.2,1.5), Vec3::new(1.1,1.8,-0.3)], 0.25),
+        (vec![Vec3::new(0.7,-0.8,0.1)], 0.875),
+    ];
+    let v = Volume::from_poses(&poses).unwrap();
+    let bytes = v.texels();
+    let mut peak = 0.0_f64;
+    let mut boundary = 0;
+    for (i, sample) in v.samples.iter().enumerate() {
+        let mut reference = [0.0; 2];
+        let mut edge = false;
+        for (atoms, score) in &poses {
+            let mut d = f64::INFINITY;
+            for a in atoms {
+                let mut d2 = 0.;
+                for k in 0..3 {
+                    let index = i / v.n.pow(k as u32) % v.n;
+                    let x = v.center[k] as f64 + v.side as f64 * (index as f64 / (v.n-1) as f64 - 0.5);
+                    d2 += (x - a[k] as f64).powi(2);
+                }
+                d = d.min(d2.sqrt());
+            }
+            edge |= (d-2.4).abs() < 1e-5;
+            if d <= 2.4 {
+                let w = (-(d*d)/1.28).exp() / 2.;
+                reference[0] += w;
+                reference[1] += w * *score as f64;
+            }
+        }
+        assert!(sample[1] >= 0. && sample[1] <= sample[0] && sample[0] <= 1.);
+        if edge { boundary += 1; }
+        for k in 0..2 {
+            let j = i*4 + k*2;
+            let packed = u16::from_be_bytes([bytes[j],bytes[j+1]]) as f64 / 65535.;
+            assert!((packed - sample[k] as f64).abs() < 8e-6);
+            if !edge { peak = peak.max((reference[k] - sample[k] as f64).abs()); }
+        }
+    }
+    println!("Cloud validation: {} voxels, {boundary} boundary, peak error {peak}", v.samples.len());
+    assert!(peak <= 1e-5 && boundary < v.samples.len()/10);
+}

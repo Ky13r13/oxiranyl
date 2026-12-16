@@ -8,6 +8,7 @@ mod mesh;
 mod orientations;
 mod render;
 mod sterics;
+mod smoke;
 mod view;
 
 use data::{read_mols, Data, Molecule};
@@ -132,6 +133,7 @@ struct App {
     iso: bool,
     cutoff: f32,
     stretch: bool,
+    capture: Option<smoke::Capture>,
     heatmap: bool,
     scope: orientations::Scope,
     density: bool,
@@ -203,6 +205,7 @@ impl App {
             iso: false,
             cutoff: -0.5,
             stretch: false,
+            capture: std::env::args_os().any(|s| s == "--check-thermal").then(smoke::Capture::default),
             heatmap: false,
             scope: orientations::Scope::All,
             density: true,
@@ -1009,6 +1012,7 @@ impl eframe::App for App {
                 self.v.style = if self.v.full { 1 } else { 0 };
             }
         }
+        self.render_check(ctx);
         self.header(ctx);
         egui::Window::new("Oxiranyl guide").open(&mut self.guide).default_width(440.).show(ctx,|ui|{
             ui.heading("Inspect a binding pocket");

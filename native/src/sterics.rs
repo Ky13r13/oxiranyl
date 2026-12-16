@@ -182,3 +182,13 @@ mod tests {
         assert!(labels(&json!([["A", 3, "NC", 0,0,0]])).is_none());
     }
 }
+
+#[test]
+fn rigid_transform_preserves_overlap() {
+    for (p, delta) in [(Vec3::ZERO, Vec3::X), (Vec3::new(33., -1., 7.), Vec3::Y)] {
+        let ligand = Molecule { xyz: vec![p], symbols: vec!["O".into()], ..Default::default() };
+        let pairs = measure(&ligand, &[(p+delta*2.9,1.55)]).unwrap();
+        assert_eq!(pairs.len(), 1);
+        assert!((pairs[0].overlap - 0.17).abs() < 1e-5);
+    }
+}

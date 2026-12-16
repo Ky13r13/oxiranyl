@@ -1,0 +1,9 @@
+# Thermal Cloud and Structure Library verification protocol
+
+Frozen before the first integrated run. Use public metadata and small public examples, synthetic geometries and synthetic map arrays. No docking, training, private inputs or affinity inference.
+
+* Compare every voxel of a two-pose asymmetric synthetic cloud against a direct double-precision minimum-distance Gaussian calculation (σ 0.8 Å, radius 2.4 Å). Exclude voxels within 0.00001 Å of the discontinuous cutoff from numerical equality and count those separately. Require maximum absolute errors of 0.00001 or less in both normalized channels, bounds 0 ≤ weighted score ≤ weight ≤ 1 within rounding, and 16-bit packing error below 0.000008. Test coincident atoms, selection and run leaders independently. A cloud shows sampled poses, never thermodynamic occupancy.
+* Compare analytic heavy-atom overlaps with translated and rotated pairs and reject unknown elements and nonfinite coordinates. Require distance agreement within 0.00001 Å and no positive overlap for exact contact.
+* Verify the native Mac renderer with the saved 1IEP example. Capture app-only frames for all poses, leaders and individual sticks, inspect for visible rendering and distinct geometry, and record the adapter and errors. Hardware observations apply only to this machine.
+* Check a synthetic map of known shape, spacing and voxel values, including truncated and oversized cases. Reject corrupt transfers and compare SHA-256 across save and reopen. Verify duplicate and offline behavior in temporary storage. Compare public identifiers and provenance fields against official metadata. Provider outages remain failures or unassessed checks, never negative biological results.
+* A failure blocks the affected claim. Independent Glass review remains necessary before scientific promotion. These tests do not validate pose recovery, affinity, drug activity or experimental map interpretation.
