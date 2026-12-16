@@ -12,6 +12,14 @@ The executable embeds the viewer, saved public results, worksheet calculations a
 
 ## Browser edition
 
+For **Docking → Imatinib → Pose heatmap**, choose a cell to change the 3D pose. Cyan marks the lowest AutoDock Vina score in the displayed runs and gold the highest. The gap is relative to the minimum. Rows represent runs and columns represent ranks, so adjacent cells need not be similar orientations. Check crystal RMSD and contact recall alongside the score. Without a local run, the browser uses the bundled public snapshot with the bundled receptor cutaway and optional pink crystal ligand. The snapshot has no probe grid. The native Docking inspector also offers **Pose heatmap** for saved searches.
+
+**Density cloud** shows overlap without realigning the poses. Cyan marks lower local mean Vina scores and gold marks higher scores. Opacity increases with overlap and depth along the viewing ray. **Run leaders** includes only the top pose in each run, even when the selected stick overlay shows another pose. Choose **Selection only** for a single pose. See the [native controls and method](docs/native.md) for details.
+
+In **Pose sticks**, thick sticks identify your selection. **Run leaders + selection** shows the top rank from each imatinib run and keeps a selected lower rank visible for comparison. **Selection only** isolates one pose. The score range stays fixed across filters. Toggle **Crystal ligand** to add the pink reference. Overlap shows spatial agreement among saved poses and does not measure binding probability.
+
+The separate [binding equilibrium example](https://en.wikibooks.org/wiki/Structural_Biochemistry/Molecular_Moldeling/Molecular_Docking) calculates ΔG° = RT ln(Kd / 1 M) in kcal/mol with Kd entered in nM and T in kelvin. The initial 100 nM and 298.15 K are illustrative. No pose-specific Kd is available. A minimum among sampled scores cannot establish a unique ideal orientation.
+
 The controls and Python setup below describe the retained browser edition. **Oxiranyl browser.cmd** prefers the separate RDKit environment in LocalAppData, then the existing `.venv`, then Python on PATH. For the basic browser inspector you can also run either command below from the project root.
 
     .\.venv\Scripts\python.exe -m oxiranyl gui

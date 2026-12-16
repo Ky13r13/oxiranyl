@@ -89,6 +89,43 @@ export function camera(basis,center,scale,width,height){
   }};
 }
 
+// A visual kernel, not a probability distribution. Use the nearest atom per
+// pose so that neighboring atoms in a ring cannot count as different poses.
+export function poseDensity(poses,scale){
+  const sigma=.8,cut=3*sigma,points=poses.flatMap(p=>p.xyz);
+  const bounds=[0,1,2].map(k=>{
+    const values=points.map(p=>p[k]);
+    return [Math.min(...values),Math.max(...values)];
+  });
+  const grid_center=bounds.map(([lo,hi])=>(lo+hi)/2);
+  const side=Math.max(...bounds.map(([lo,hi])=>hi-lo))+2*cut;
+  const n=Math.min(81,2*Math.ceil(side/.8)+1),spacing=side/(n-1),mid=(n-1)/2;
+  const density=new Float32Array(n**3),weighted=new Float32Array(n**3);
+  const nearest=new Float32Array(n**3),touched=[];
+  const reach=cut/spacing,falloff=.5*(spacing/sigma)**2;
+  for(const pose of poses){
+    const score=scale.high===scale.low?0:(pose.score-scale.low)/(scale.high-scale.low);
+    for(const pt of pose.xyz){
+      const [a,b,c]=pt.map((x,k)=>(x-grid_center[k])/spacing+mid);
+      for(let z=Math.max(0,Math.ceil(c-reach));z<=Math.min(n-1,c+reach);z++)
+        for(let y=Math.max(0,Math.ceil(b-reach));y<=Math.min(n-1,b+reach);y++)
+          for(let x=Math.max(0,Math.ceil(a-reach));x<=Math.min(n-1,a+reach);x++){
+            const r2=(x-a)**2+(y-b)**2+(z-c)**2;
+            if(r2>reach*reach)continue;
+            const i=(z*n+y)*n+x;
+            if(!nearest[i])touched.push(i);
+            nearest[i]=Math.max(nearest[i],Math.exp(-r2*falloff));
+          }
+    }
+    for(const i of touched){
+      density[i]+=nearest[i];weighted[i]+=nearest[i]*score;nearest[i]=0;
+    }
+    touched.length=0;
+  }
+  const table=Array.from({length:257},(_,i)=>scale.channels(scale.low+(scale.high-scale.low)*i/256)).flat();
+  return {grid_center,grid_size:n,spacing,density,weighted,table,count:poses.length};
+}
+
 // Cast parallel rays through the rotated cube. Stop at the nearest solid
 // surface and integrate from back to front with a step-corrected opacity.
 export function composite(image,w,h,view,scale,d,grid,table,opts){
@@ -98,13 +135,13 @@ export function composite(image,w,h,view,scale,d,grid,table,opts){
   const radius=.5*m*Math.sqrt(3);
   const left=Math.max(0,Math.floor(center.x-radius*cell)),rightEdge=Math.min(w,Math.ceil(center.x+radius*cell));
   const top=Math.max(0,Math.floor(center.y-radius*cell)),bottom=Math.min(h,Math.ceil(center.y+radius*cell));
-  const slice=opts.mode==='slice',step=opts.fast?1.25:.65;
+  const cloud=opts.mode==='poses',slice=opts.mode==='slice',step=opts.fast?1.25:.65;
   const opacity=opts.opacity,limit=opts.limit;
   const [fx,fy,fz]=front;
   if(!opacity||(slice&&Math.abs(fx)<.00001))return;
   const sliceT=slice?1/fx:0;
   // Only undersample empty space while moving. Never rescale the molecular image.
-  const stride=opts.fast?Math.max(1,Math.ceil(Math.sqrt(w*h/145000))):1;
+  const stride=opts.fast&&!cloud?Math.max(1,Math.ceil(Math.sqrt(w*h/145000))):1;
   for(let row=top;row<bottom;row+=stride){
     const dy=(center.y-row)/cell;
     const bx=m/2+dy*up[0],by=m/2+dy*up[1],bz=m/2+dy*up[2];
@@ -134,11 +171,19 @@ export function composite(image,w,h,view,scale,d,grid,table,opts){
       }
       let alpha=0,r=0,g=0,b=0;
       for(let t=far;t<=near;t+=step){
-        const value=sample(grid,n,slice?opts.slice:x+t*fx,y+t*fy,z+t*fz);
-        if(!(value<=limit)&&!slice)continue;
-        if(!Number.isFinite(value))continue;
-        const a=slice?opacity:1-Math.exp(-opacity*step*d.spacing*(.32+2.6*(limit-value)));
-        const pos=3*clamp(Math.round((value+1.2)*1000),0,table.length/3-1);
+        const u=slice?opts.slice:x+t*fx,v=y+t*fy,q=z+t*fz;
+        const value=sample(grid,n,u,v,q);
+        let a,pos;
+        if(cloud){
+          if(!(value>.005*d.count))continue;
+          const fraction=sample(d.weighted,n,u,v,q)/value;
+          pos=3*clamp(Math.round(fraction*256),0,256);
+          a=1-Math.exp(-opacity*step*d.spacing*value/d.count);
+        }else{
+          if(!Number.isFinite(value)||(!slice&&value>limit))continue;
+          a=slice?opacity:1-Math.exp(-opacity*step*d.spacing*(.32+2.6*(limit-value)));
+          pos=3*clamp(Math.round((value+1.2)*1000),0,table.length/3-1);
+        }
         r=r*(1-a)+table[pos]*a;g=g*(1-a)+table[pos+1]*a;b=b*(1-a)+table[pos+2]*a;
         alpha+=a*(1-alpha);
       }
@@ -244,6 +289,11 @@ export function pocketView(d,runId,panel,controls,legend,tools){
   const frame=panel.closest('.studyGrid'),info=get('pickInfo'),distances=get('showDistance');
   const experimental=!!tools.site;
   const visible=get('ligand3d'),overlay=get('reference3d'),only=get('selectedOnly'),axes=get('axes3d');
+  if(tools.snapshot){
+    mode.value='off';style.value='none';overlay.checked=true;
+    get('fitChain').hidden=true;get('fitPocket').textContent='Ligand';
+    canvas.setAttribute('aria-label','3D pose comparison colored by Vina score. Drag or use arrow keys to rotate.');
+  }
   if(experimental){
     mode.value='off';
     mode.parentElement.hidden=overlay.parentElement.hidden=get('fitChain').hidden=true;
@@ -269,10 +319,19 @@ export function pocketView(d,runId,panel,controls,legend,tools){
   let basis=startRotation(),zoom=1,pan=[0,0],drag=null,timer,pending=0,fast=false;
   let cutoff=-.28,slice=experimental?0:(d.grid_size-1)/2,proteinError='',fieldStatus='',ligandFit,proteinFit;
   const proteinVisible=()=>style.value!=='none'&&geometry;
-  const setInfo=()=>{info.textContent=proteinError||(usesGrid()&&!grid?fieldStatus:'')};
-  const usesGrid=()=>mode.value==='cloud'||mode.value==='slice';
+  const setInfo=()=>{info.textContent=proteinError||(usesGrid()&&!grid?fieldStatus:
+    ensemble?.volume?'Cyan · lower mean score     Gold · higher     Opacity · overlap':'')};
+  let ensemble=null;
+  const usesGrid=()=>!ensemble&&(mode.value==='cloud'||mode.value==='slice');
   function updateCaption(){
     if(!enabled||experimental)return;
+    if(ensemble){
+      tools.caption.textContent=(ensemble.volume?
+        'Cloud color shows the local mean Vina score. Opacity shows the fraction of displayed poses nearby, smoothed over 0.8 Å per pose. Overlap does not measure binding probability.':
+        'Cyan marks lower Vina scores and gold marks higher scores. Poses share the original receptor frame. Overlap shows spatial agreement, not binding probability.')+
+        (ensemble.crystal?' Pink sticks mark the crystal ligand.':'');
+      return;
+    }
     const text={
       cloud:'Teal marks regions favorable to the selected probe. Lower Vina scores indicate more favorable predicted poses.',
       slice:'The plane cuts through the probe grid at the selected X coordinate. Teal indicates favorable regions and warmer colors indicate penalties.',
@@ -290,7 +349,7 @@ export function pocketView(d,runId,panel,controls,legend,tools){
     const ticks=stretch?[0,.75,1.5,2.25,3]:cloud?[-1.2,-.9,-.6,-.3,0]:[-1.2,-.6,0,9,18,30];
     const title=stretch?'MMFF94 stretch penalty':cloud?'Favorable probe energy':'Probe energy · YZ plane';
     const colors=stops.map(([v,c])=>css(c)+' '+positions(v)*100+'%');
-    legend.hidden=mode.value==='off';
+    legend.hidden=!!ensemble||mode.value==='off';
     legend.innerHTML='<div class="scaleTitle"><span>'+title+'</span><span>kcal/mol</span></div>'+
       '<div class="ramp" style="background:linear-gradient(90deg,'+colors.join(',')+')">'+
       (cloud?'<b class="cutoffPin"></b>':'')+'</div><div class="ticks">'+ticks.map((v,i)=>
@@ -347,6 +406,14 @@ export function pocketView(d,runId,panel,controls,legend,tools){
   }
   async function fetchProtein(){
     try{
+      if(tools.snapshot){
+        const response=await fetch('/studies/docking/snapshot-pocket');
+        if(!response.ok)throw Error('Pocket unavailable. Showing ligand data only.');
+        const packed=await response.json();
+        const display=await displayData();
+        layer=proteinLayer(proteinModel({...packed,ranges:display['1iep'].ranges}),fit(d.reference).center,'A');
+        request();return;
+      }
       const res=await fetch('/studies/docking/protein/'+runId);
       if(!res.ok)throw Error('Protein unavailable. Verify the public 1IEP input.');
       const {residues,sha256,chain}=await res.json();
@@ -368,7 +435,7 @@ export function pocketView(d,runId,panel,controls,legend,tools){
     if(!enabled||!canvas.isConnected)return;
     fast=moving;
     clearTimeout(timer);
-    if(moving&&usesGrid())timer=setTimeout(()=>request(),130);
+    if(moving&&(usesGrid()||ensemble?.volume))timer=setTimeout(()=>request(),130);
     if(!pending) pending=requestAnimationFrame(draw);
   }
 
@@ -377,7 +444,7 @@ export function pocketView(d,runId,panel,controls,legend,tools){
     if(!enabled||!canvas.isConnected||!pose)return;
     const width=canvas.clientWidth,height=canvas.clientHeight;
     if(!width||!height)return;
-    const ratio=renderScale(width,height);
+    const ratio=ensemble?.volume?Math.min(fast ? .65 : 1.4,Math.sqrt((fast?120000:850000)/(width*height))):renderScale(width,height);
     const w=canvas.width=Math.round(width*ratio),h=canvas.height=Math.round(height*ratio);
     const fitView=full&&proteinFit?proteinFit:ligandFit;
     const scale=zoom*Math.min(w*.46,h*(full ? .46:.49))/(fitView.radius+(full?1:1.2));
@@ -390,7 +457,9 @@ export function pocketView(d,runId,panel,controls,legend,tools){
     const site=new Set(rows.map(row=>row.residue));
     const chosen=proteinVisible()&&active?.residue;
     picks=[];
-    if(proteinVisible()){
+    if(ensemble){
+      if(layer&&ensemble.pocket)layer(image,view,scale,false,'surface',.42,'neutral',2);
+    }else if(proteinVisible()){
       if(!only.checked&&layer&&['ribbon','combo','surface'].includes(style.value)){
         layer(image,view,scale,full,style.value,proteinOpacity.value/100,surfaceColor.value,+surfaceClip.value);
       }
@@ -410,30 +479,42 @@ export function pocketView(d,runId,panel,controls,legend,tools){
       }
       projected.forEach(p=>image.sphere(p));
     }
-    const stretch=mode.value==='stretch';
-    if(overlay.checked){
+    const stretch=!ensemble&&mode.value==='stretch';
+    if(ensemble&&!ensemble.volume){
+      for(const {xyz,color} of ensemble.traces){
+        const trace=xyz.map(pt=>({...project(pt),color,r:scale*.065}));
+        for(const [a,b] of d.bonds)image.stick(trace[a],trace[b],scale*.055,0,false);
+        trace.forEach(p=>image.sphere(p));
+      }
+    }
+    if(ensemble?ensemble.crystal:overlay.checked){
       const ref=(tv?.reference.xyz||d.reference).map(pt=>({...project(pt),color:tv?.reference.color||[215,76,162],r:scale*.139}));
       for(const [a,b] of (tv?.reference.bonds||d.bonds))image.stick(ref[a],ref[b],scale*.112,0,false);
       ref.forEach(p=>image.sphere(p));
     }
     const ligand=pose.xyz.map((pt,i)=>({...project(pt),ligandIndex:i,r:scale*(tv&&full ? .85:stretch ? .21:tv?.predicted ? .218:.29),
-      color:stretch?[218,231,249]:colors[d.atoms[i]]||colors.C,name:tv?.predicted?tv.name+' · '+d.atoms[i]+(i+1):experimental?'X5C · '+d.names[i]:'Imatinib · '+d.atoms[i]+(i+1)}));
-    if(visible.checked)for(const bond of d.bonds){
+      color:ensemble?ensemble.color:stretch?[218,231,249]:colors[d.atoms[i]]||colors.C,name:tv?.predicted?tv.name+' · '+d.atoms[i]+(i+1):experimental?'X5C · '+d.names[i]:'Imatinib · '+d.atoms[i]+(i+1)}));
+    const showLigand=ensemble?ensemble.showSelected:visible.checked;
+    if(showLigand)for(const bond of d.bonds){
       const [a,b]=bond;
       if(stretch){
         const color=tools.rgb(tools.penalty(bond),tools.stretchStops);
         image.stick({...ligand[a],color},{...ligand[b],color},scale*.19,0,false);
       }else image.stick(ligand[a],ligand[b],scale*(tv&&full ? .66:.17),0,false);
     }
-    if(visible.checked){ligand.forEach(p=>image.sphere(p));picks.push(...ligand)}
+    if(showLigand){ligand.forEach(p=>image.sphere(p));picks.push(...ligand)}
     picks.sort((a,b)=>b.z-a.z);
-    if(usesGrid()&&grid){
+    if(ensemble?.volume){
+      const volume=ensemble.volume;
+      composite(image,w,h,view,scale,volume,volume.density,volume.table,
+        {mode:'poses',fast,opacity:ensemble.opacity});
+    }else if(usesGrid()&&grid){
       composite(image,w,h,view,scale,d,grid,tools.colorTable,
         {mode:mode.value,fast,opacity:opacity.value/100,limit:cutoff,slice});
     }
     image.finish();
     ctx.scale(ratio,ratio);
-    if(visible.checked&&chosen&&distances.checked){
+    if(!ensemble&&visible.checked&&chosen&&distances.checked){
       const a=project(chosen.atoms[active.atom]),b=ligand[active.index];
       ctx.beginPath();ctx.moveTo(a.x/ratio,a.y/ratio);ctx.lineTo(b.x/ratio,b.y/ratio);
       ctx.setLineDash([4,3]);ctx.strokeStyle='#101621';ctx.lineWidth=4;ctx.stroke();
@@ -573,10 +654,12 @@ export function pocketView(d,runId,panel,controls,legend,tools){
     geometry={residues:tools.site.residues,...proteinGeometry(tools.site.residues)};
   }else fetchProtein();
   return {
-    show(next,data,status){
+    show(next,data,status,comparison=null){
+      const changedFrame=!!comparison!==!!ensemble;
+      ensemble=comparison;
       enabled=true;grid=data;fieldStatus=status;
-      if(next!==pose){
-        pose=next;ligandFit=fit(tv?.frame||d.reference||pose.xyz);
+      if(next!==pose||changedFrame){
+        pose=next;ligandFit=fit(ensemble?[...ensemble.points,...d.reference]:tv?.frame||d.reference||pose.xyz);
         refreshContacts();
       }
       updateLegend();request();

@@ -1,8 +1,28 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {contacts, proteinGeometry, sample, camera, composite} from '../chemflow/web/pocket.js';
-import {bestTrial} from '../chemflow/web/studies.js';
+import {contacts, proteinGeometry, sample, camera, composite, poseDensity} from '../chemflow/web/pocket.js';
+import {bestTrial, includedPoses, poseScale} from '../chemflow/web/studies.js';
 import {turn} from '../chemflow/web/viewer.js';
+
+test('each pose contributes once and the selected outlier never changes the leader cloud',()=>{
+  const a={score:-10,xyz:[[0,0,0],[0,0,0]]},b={score:-6,xyz:[[0,0,0]]};
+  const runs=[{poses:[a,b]}],scale=poseScale(runs);
+  const v=poseDensity([a,b],scale),center=(v.density.length-1)/2;
+  assert.equal(v.density[center],2);
+  assert.equal(v.weighted[center]/v.density[center],.5);
+  assert.equal(v.density[0],0);
+  assert.deepEqual(includedPoses(runs,b,'leaders',true),[a]);
+  assert.deepEqual(includedPoses(runs,b,'single',true),[b]);
+  const view=camera([[1,0,0],[0,1,0],[0,0,1]],[0,0,0],1,2,2);
+  function draw(opacity){
+    const image={pixels:new Uint8ClampedArray(16),depth:new Float32Array(4).fill(-Infinity)};
+    composite(image,2,2,view,1,v,v.density,v.table,{mode:'poses',opacity});
+    return [...image.pixels.slice(12)];
+  }
+  assert.deepEqual(draw(.4).slice(0,3),[194,149,255]);
+  assert.equal(draw(0)[3],0);
+  assert.ok(draw(.3)[3]<draw(.8)[3]&&draw(.8)[3]<255);
+});
 
 test('best so far is selected by score without looking ahead or choosing by RMSD',()=>{
   const runs=[-2,-1,-3,-3].map((score,i)=>({poses:[{score,rmsd:4-i}]}));

@@ -151,11 +151,11 @@ impl Molecule {
             })
             .collect()
     }
-    pub fn draw(&self, m: &mut Mesh, overlay: bool, show_guides: bool) {
+    pub fn draw_tinted(&self, m: &mut Mesh, overlay: bool, show_guides: bool, tint: Option<V>) {
         let colors = self
             .symbols
             .iter()
-            .map(|s| if overlay { TEAL } else { element(s, GOLD) })
+            .map(|s| tint.unwrap_or_else(|| if overlay { TEAL } else { element(s, GOLD) }))
             .collect::<Vec<_>>();
         m.ligand(
             &self.xyz,
@@ -268,7 +268,7 @@ fn all_saved_poses_draw_with_valid_indices() {
     let d = Data::new();
     let check = |m: Molecule| {
         let mut mesh = Mesh::default();
-        m.draw(&mut mesh, false, true);
+        m.draw_tinted(&mut mesh, false, true, None);
         assert!(!mesh.idx.is_empty() && mesh.idx.iter().all(|&i| (i as usize) < mesh.v.len()));
     };
     for c in ["L", "Z", "I", "W"] {
