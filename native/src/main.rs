@@ -124,6 +124,7 @@ struct App {
     sterics: sterics::Inspector,
     source: String,
     file: String,
+    file_error: Option<String>,
     records: Vec<Molecule>,
     record: usize,
     sheet: lab::Sheet,
@@ -182,7 +183,7 @@ impl App {
             draft: 0,
             compare_parent: false,
             v: View::new(render::Renderer::new(state)),
-            tab: 0,
+            tab: usize::from(std::env::args_os().any(|s| s == "--workspace")),
             system: if thermal { 2 } else { 0 },
             pose: 0,
             trial: 0,
@@ -198,6 +199,7 @@ impl App {
             },
             source: SAMPLE.into(),
             file: "Aster-01.mol".into(),
+            file_error: None,
             records: read_mols(SAMPLE).unwrap(),
             record: 0,
             sheet: lab::Sheet::default(),
@@ -209,7 +211,7 @@ impl App {
             iso: false,
             cutoff: -0.5,
             stretch: false,
-            capture: std::env::args_os().any(|s| s == "--check-thermal").then(smoke::Capture::default),
+            capture: smoke::Capture::from_args(),
             heatmap: thermal,
             scope: orientations::Scope::All,
             density: true,
@@ -225,26 +227,52 @@ impl App {
             Ok(records) => {
                 self.records = records;
                 self.record = 0;
+                self.file_error = None;
                 self.selected = None;
                 self.file = name;
                 self.source = text;
                 self.jobs.props = J::Null;
                 self.jobs.report = J::Null;
-                self.jobs.status.clear();
+                self.jobs.status = format!("Opened {} · {} record(s)", self.file, self.records.len());
                 self.v.revision += 1;
                 self.v.reset();
             }
-            Err(e) => self.jobs.status = e,
+            Err(e) => self.open_error(e),
+        }
+    }
+    fn open_error(&mut self, reason: String) {
+        self.jobs.status = "Could not open file. The previous structure is still displayed.".into();
+        self.file_error = Some(reason);
+    }
+    fn open_molecule(&mut self, path: Option<&std::path::Path>) {
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        let result = match path {
+            None => pick(&["mol", "sdf"], LIMIT),
+            Some(p) => match p.extension().and_then(|s| s.to_str()) {
+                Some(ext) if ext.eq_ignore_ascii_case("mol") || ext.eq_ignore_ascii_case("sdf") =>
+                    jobs::read_text_file(p, LIMIT).map(Some),
+                _ => Err("Drop a single .mol or .sdf file.".into()),
+            },
+        };
+        match result {
+            Ok(Some((name, text))) => self.load(name, text),
+            Err(e) => self.open_error(e),
+            Ok(None) => (),
         }
     }
     fn files(&mut self, ui: &mut Ui) {
         ui.add_enabled_ui(!self.jobs.busy(), |ui| {
             if ui.button("Open MOL / SDF").clicked() {
-                match pick(&["mol", "sdf"], 8388608) {
-                    Ok(Some((n, s))) => self.load(n, s),
-                    Err(e) => self.jobs.status = e,
-                    _ => (),
-                }
+                self.open_molecule(None);
+                ui.ctx().request_repaint();
+            }
+            small(ui, "ChemDraw · MDL V2000 · UTF-8 · up to 8 MiB");
+            if self.tab == 1 {
+                small(ui, "Drop a file here or use the Open shortcut (⌘O on Mac, Ctrl+O on Windows).");
+            }
+            if let Some(reason) = &self.file_error {
+                ui.colored_label(Color32::from_rgb(170, 42, 32),
+                    format!("Could not open file. {reason}\nStill showing {}", self.file));
             }
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Aster-01").clicked() {
@@ -257,7 +285,7 @@ impl App {
                     )
                 }
             });
-            ui.label(&self.file);
+            ui.label(format!("Viewing {}", self.file));
             if self.records.len() > 1 {
                 let old = self.record;
                 egui::ComboBox::from_label("Record")
@@ -998,6 +1026,17 @@ impl eframe::App for App {
         CANVAS.to_normalized_gamma_f32()
     }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if self.tab == 1 && !self.jobs.busy() && self.capture.is_none() {
+            let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+            if !dropped.is_empty() {
+                match dropped.as_slice() {
+                    [file] if file.path.is_some() => self.open_molecule(file.path.as_deref()),
+                    _ => self.open_error("Drop one local MOL or SDF file at a time.".into()),
+                }
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
+                self.open_molecule(None);
+            }
+        }
         if let Some(rx) = &self.verify {
             if let Ok(s) = rx.try_recv() {
                 self.compute = s;

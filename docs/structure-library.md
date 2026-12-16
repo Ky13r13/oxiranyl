@@ -4,6 +4,12 @@ Open **Applications → Oxiranyl**. Choose **Docking** to explore saved poses or
 
 Use public or synthetic examples in this edition. The library stores its files locally. Searching sends your query to the selected public providers. Loading a thumbnail or preview requests that public resource. No local structure bytes, notes or tags are sent to those providers.
 
+## Open a ChemDraw file in Workspace
+
+In Oxiranyl 0.3.1 choose **Workspace → Open MOL / SDF** or press **⌘O** in Workspace. You can also drop one local file onto Workspace. Choose an MDL V2000 MOL or SDF file in UTF-8 up to 8 MiB. An empty title is fine. Check **Viewing** and the atom count after opening. If a file fails, the reason appears by the Open button and the previous structure stays visible.
+
+The preview displays the supplied coordinates. A 2D drawing stays planar. For V3000 or native ChemDraw documents, preserve the original and use a V2000 copy only after checking that the export retains the intended chemistry. For a local catalog copy, use **Structure Library → Import files**. A single MOL import opens its preview automatically.
+
 ## 1. See the thermal cloud
 
 1. In **Docking**, open the study menu above the title and select **Imatinib · ABL · 1IEP**.
@@ -53,7 +59,7 @@ The viewer shows the map by itself in a local frame. It does not fit a model int
 2. Open **My Library**. Select a record, enter a collection name, tags and notes, then choose **Save changes**. Use the star for **Favorites**. **Archive** hides the record and retains its bytes. A subsequent search for the accession can bring the record back.
 3. Switch on **Offline**. Open a saved record and select **View**. Existing transfers continue. Offline searches require a previously cached query and page. Saved files can be found directly through My Library.
 4. Choose **Reveal** to see the stored file in Finder, **Export** for a byte-preserving copy, or **JSON** or **CSV** to export metadata. Metadata can contain notes and local paths. Review it before sharing.
-5. Use **Import files** for public or synthetic PDB, CIF, mmCIF, PDBQT, MAP, MRC, SDF, MOL2, XYZ or GZIP files. Imports keep the user-imported origin. A filename alone cannot establish a method or experimental identity.
+5. Use **Import files** for public or synthetic PDB, CIF, mmCIF, PDBQT, MAP, MRC, MOL, SDF, MOL2, XYZ or GZIP files. Imports keep the user-imported origin. A filename alone cannot establish a method or experimental identity.
 
 **Storage.** By default the catalog is under `~/Library/Application Support/Oxiranyl/Structure Library`. Back up this folder while the window is closed. If you changed **Storage**, back up each original file directory as well. Changing storage affects new files only. Renaming or editing a managed original can prevent integrity checks from passing.
 

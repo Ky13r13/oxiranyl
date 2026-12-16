@@ -189,7 +189,7 @@ def zenodo(q,page):
         m = x["metadata"]
         files = [file(f["key"],f["links"]["self"],size=f.get("size"),checksum=f.get("checksum"))
                  for f in x.get("files",[]) if f.get("links",{}).get("self") and
-                 re.search(r"\.(?:pdb|cif|mmcif|pdbqt|map|mrc|sdf|mol2|xyz)(?:\.gz)?$|\.gz$", f["key"], re.I)]
+                 re.search(r"\.(?:pdb|cif|mmcif|pdbqt|map|mrc|sdf|mol|mol2|xyz)(?:\.gz)?$|\.gz$", f["key"], re.I)]
         result.append(item("Zenodo",x["id"],m.get("title"),"Published dataset",
             "https://zenodo.org/records/"+str(x["id"]),files, date=m.get("publication_date"),
             doi=x.get("doi"), version=m.get("version") or x.get("modified"),

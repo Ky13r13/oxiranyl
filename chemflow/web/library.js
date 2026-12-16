@@ -239,7 +239,16 @@ async function preview(x,f,index){
    $("level").min=min;$("level").max=max;$("level").value=avg+(max-avg)*.18;
    $("stride").textContent="Display stride "+response.headers.get("X-Stride")+" · local frame";
   }else{
-   const m=viewer.addModel(raw,({mmcif:"cif",pdbqt:"pdb"})[fmt]||fmt);
+   // MDL MOL is one mol block. Keep its three header lines, even for untitled exports.
+   let text=raw;
+   if(fmt==="mol"){
+    text=raw.replace(/\r\n?/g,"\n");
+    const counts=text.split("\n",4)[3]||"";
+    if(!counts.includes("V2000")||!/^M  END[ \t]*$/m.test(text))
+     throw Error("MOL preview requires a complete MDL V2000 file. The original is unchanged.");
+    if(text.startsWith("\n"))text="Untitled"+text;
+   }
+   const m=viewer.addModel(text,({mmcif:"cif",pdbqt:"pdb",mol:"sdf"})[fmt]||fmt);
    const atoms=m.selectedAtoms({});
    if(!atoms.length)throw Error("No readable atoms in this file.");
    const chains=[...new Set(atoms.map(a=>a.chain).filter(Boolean))].sort();
@@ -285,7 +294,7 @@ async function poll(){
 async function init(){
  await refresh();
  document.querySelector("nav").append(...tabs.map((name,i)=>action(name,()=>showTab(i))));
- for(const ext of ["pdb","cif","mmcif","pdbqt","map","mrc","sdf","mol2","xyz","gz"])$("format").append(node("option",ext));
+ for(const ext of ["pdb","cif","mmcif","pdbqt","map","mrc","sdf","mol","mol2","xyz","gz"])$("format").append(node("option",ext));
  for(const [source,q] of [["RCSB","4HHB"],["EMDB","EMD-1003"],["AlphaFold","P69905"],["PubChem","Aspirin"],["Zenodo","protein"]]){
   $("examples").append(action(source+" · "+q,()=>{$("source").value=tab===2?"EMDB":tab===3?"Zenodo":source;$("query").value=q;return search()}))
  }
@@ -306,8 +315,14 @@ async function init(){
   const files=[...$("files").files];$("files").value="";
   for(const file of files){
    statusLine("Importing "+file.name);
-   const record=await api("import",file,false,true);
-   await refresh();showTab(1);details(record);statusLine("Verified and stored "+file.name)
+   try{
+    const record=await api("import",file,false,true);
+    await refresh();showTab(1);details(record);statusLine("Verified and stored "+file.name);
+    if(files.length===1&&format(file.name)==="mol"){
+     const local=record.local.find(f=>f.name===file.name);
+     if(local)await preview(record,local)
+    }
+   }catch(e){fail(new Error("Could not import "+file.name+". "+e.message));break}
   }
  };
  $("settings").onclick=()=>{$("storage").value=prefs.storage;$("preferences").showModal()};

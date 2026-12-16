@@ -192,13 +192,22 @@ impl Molecule {
 }
 pub fn read_mols(raw: &str) -> Result<Vec<Molecule>, String> {
     let mut records = vec![];
-    for block in raw
-        .split_terminator("$$$$")
-        .filter(|r| !r.trim().is_empty())
-    {
-        let mut lines = block.trim_start_matches(['\r', '\n']).lines();
-        let name = lines.next().ok_or("Missing name")?.to_string();
+    // A blank first line is a real title field, including after an SDF delimiter.
+    // Normalize the display copy only. Keep the original text for inspection/export.
+    let normalized = raw.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
+    let mut remaining = normalized.trim_end().lines().peekable();
+    while remaining.peek().is_some() {
+        let mut lines = remaining.by_ref().take_while(|line| line.trim() != "$$$$");
+        let title = lines.next().ok_or("Empty record before SDF separator.")?;
+        let name = if title.trim().is_empty() {
+            format!("Untitled {}", records.len() + 1)
+        } else {
+            title.to_string()
+        };
         let counts = lines.nth(2).ok_or("Missing counts")?;
+        if counts.contains("V3000") {
+            return Err("V3000 preview is unavailable. Keep the original. Only use a V2000 copy if it preserves your structure.".into());
+        }
         if !counts.contains("V2000") {
             return Err("Use V2000 MOL/SDF for coordinate previews.".into());
         }
@@ -224,8 +233,9 @@ pub fn read_mols(raw: &str) -> Result<Vec<Molecule>, String> {
                     .ok_or("Invalid coordinate")
             };
             mol.xyz.push(V::new(num(0)?, num(10)?, num(20)?));
-            mol.symbols
-                .push(l.get(31..34).ok_or("Missing element")?.trim().to_string());
+            let symbol = l.get(31..).and_then(|s| s.get(..s.len().min(3)))
+                .map(str::trim).filter(|s| !s.is_empty()).ok_or("Missing element")?;
+            mol.symbols.push(symbol.to_string());
         }
         for _ in 0..b {
             let l = lines.next().ok_or("Missing bond")?;
@@ -238,12 +248,36 @@ pub fn read_mols(raw: &str) -> Result<Vec<Molecule>, String> {
         if !lines.any(|s| s.trim() == "M  END") {
             return Err("Missing M  END".into());
         }
+        // Consume the remaining SDF properties up to the next delimiter.
+        lines.for_each(drop);
         records.push(mol);
     }
     if records.is_empty() {
         return Err("No structures".into());
     }
     Ok(records)
+}
+#[test]
+fn chemdraw_blank_title_and_line_endings() {
+    let raw = include_str!("../../examples/synthetic.mol").replace("\r\n", "\n")
+        .replacen("Synthetic\n  ChemFlow", "\n  ChemDraw          2D", 1);
+    for ending in ["\n", "\r\n", "\r"] {
+        for bom in ["", "\u{feff}"] {
+            let text = format!("{bom}{}", raw.replace('\n', ending));
+            let records = read_mols(&text).unwrap();
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0].symbols, ["C", "O"]);
+            assert_eq!(records[0].bonds, [[0, 1]]);
+            assert_eq!(records[0].xyz[1], V::new(1.4, 0., 0.));
+        }
+    }
+    let sdf = format!("{raw}>  <ID>\ntext $$$$ inside\n\n$$$$\n{raw}$$$$\n\n");
+    let records = read_mols(&sdf).unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1].name, "Untitled 2");
+    assert!(read_mols(&raw.replace("V2000", "V3000")).err().unwrap().contains("V3000"));
+    assert!(read_mols(&raw.replace("M  END", "")).is_err());
+    assert!(read_mols(&format!("{sdf}incomplete")).is_err());
 }
 #[test]
 fn public_inputs() {

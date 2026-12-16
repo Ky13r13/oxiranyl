@@ -25,14 +25,24 @@ pub fn pick(ext: &[&str], limit: u64) -> Result<Option<(String, String)>, String
     else {
         return Ok(None);
     };
-    if p.metadata().map_err(|_| "Cannot open file")?.len() > limit {
+    read_text_file(&p, limit).map(Some)
+}
+pub fn read_text_file(p: &std::path::Path, limit: u64) -> Result<(String, String), String> {
+    let meta = p.metadata().map_err(|_| "Cannot access file. Check its location and permissions.")?;
+    if !meta.is_file() {
+        return Err("Choose a regular file.".into());
+    }
+    if meta.len() > limit {
         return Err("Input exceeds the size limit".into());
     }
-    let s = std::fs::read_to_string(&p).map_err(|_| "Select a UTF-8 text file")?;
-    Ok(Some((
-        p.file_name().unwrap().to_string_lossy().into_owned(),
+    let s = std::fs::read_to_string(p).map_err(|e| match e.kind() {
+        std::io::ErrorKind::InvalidData => "Select a UTF-8 text file.",
+        _ => "Cannot read file. Check access or download a local copy first.",
+    })?;
+    Ok((
+        p.file_name().ok_or("Missing filename")?.to_string_lossy().into_owned(),
         s,
-    )))
+    ))
 }
 pub(crate) fn worker(project: Option<PathBuf>) -> Result<(PathBuf, PathBuf), String> {
     #[cfg(not(target_os = "macos"))]

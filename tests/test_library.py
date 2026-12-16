@@ -44,7 +44,7 @@ class MapTests(unittest.TestCase):
         raw,n=store.view(io.BytesIO(data),"test.mrc.gz")
         self.assertEqual(n,1)
         self.assertEqual(len(raw),1024+24*4)
-        for ext in ("pdb","cif","mmcif","pdbqt","mrc","map","sdf","mol2","xyz"):
+        for ext in ("pdb","cif","mmcif","pdbqt","mrc","map","sdf","mol","mol2","xyz"):
             self.assertEqual(store.suffix("a."+ext+".gz"),ext)
         with self.assertRaises(ValueError):
             store.suffix("bad.zip")
@@ -83,6 +83,16 @@ class CatalogTests(unittest.TestCase):
         row,=again.saved()
         self.assertEqual((row["title"],row["notes"],row["favorite"]),("Updated","test",True))
         self.assertEqual(row["collection"],"Pilot")
+
+    def test_untitled_chemdraw_mol_preserves_original(self):
+        sample=(Path(__file__).resolve().parents[1]/"examples/synthetic.mol").read_text()
+        raw=sample.replace("Synthetic\n  ChemFlow","\n  ChemDraw          2D").replace("\n","\r\n").encode()
+        record=self.lib.import_file(io.BytesIO(raw),"Untitled.MOL",len(raw))
+        path,name=self.lib.original(record["id"],hashlib.sha256(raw).hexdigest())
+        self.assertEqual(name,"Untitled.MOL")
+        self.assertEqual(path.read_bytes(),raw)
+        with path.open("rb") as stream:
+            self.assertEqual(store.view(stream,name),(raw,1))
 
     def test_duplicate_and_tamper(self):
         data=b"1\nExample\nC 0 1 2\n"
