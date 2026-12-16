@@ -21,7 +21,7 @@ Open **Compute** and run the synthetic checks to check your GPU. The M5 uses the
 
 The disk image includes the saved datasets, UI and GPU code. It excludes optional Python environments and external study caches. To opt in to the worker from a trusted checkout with its own `.venv/bin/python`, launch `OXIRANYL_PROJECT="$PWD" /Applications/Oxiranyl.app/Contents/MacOS/Oxiranyl` from that checkout. Individual engines still need their documented dependencies. Windows-specific tool paths do not transfer to macOS.
 
-The workflow runs on manual dispatch or a main branch push with `[mac-build]` in its last commit message. It checks the arm64 executable, signature, disk image and checksum. GPU tests run when the host exposes a unified-memory Metal device. A successful build alone does not establish GPU performance or numerical agreement on a physical Mac.
+The workflow runs on manual dispatch or a main branch push with `[mac-build]` in its last commit message. The first hosted arm64 job expired in the queue due to capacity. The workflow now runs the desktop tests on an Intel Mac, compiles the Metal source with Apple’s tools and cross-compiles the app with the arm64 SDK target. It checks the arm64 executable, signature, disk image and checksum. GPU tests run when the host exposes a unified-memory Metal device. A successful build alone does not establish GPU performance or numerical agreement on a physical Mac.
 
 ## Daily use
 

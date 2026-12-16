@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-[[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || {
-    echo 'Build on Apple Silicon with Rust and Xcode command line tools.' >&2
+[[ "$(uname -s)" == Darwin ]] || {
+    echo 'Build on macOS with Rust and Xcode command line tools.' >&2
     exit 1
 }
 export MACOSX_DEPLOYMENT_TARGET=14.0
@@ -22,18 +22,28 @@ check_shaders() {
     local developer
     for developer in "$(xcode-select -p)" /Applications/Xcode_16*.app/Contents/Developer; do
         [[ -d "$developer" ]] || continue
-        if DEVELOPER_DIR="$developer" xcrun -sdk macosx metal --version >/dev/null 2>&1; then
-            DEVELOPER_DIR="$developer" xcrun -sdk macosx metal -c native/src/compute/kernels.metal -o "$stage/check.air"
+        if DEVELOPER_DIR="$developer" xcrun -sdk macosx metal -c native/src/compute/kernels.metal -o "$stage/check.air" 2>"$stage/shader.log"; then
+            test -s "$stage/check.air"
             echo "Compiled Metal compute shaders"
             return 0
         fi
     done
+    if [[ -f "$stage/shader.log" ]]; then cat "$stage/shader.log" >&2; fi
+    if [[ "${GITHUB_ACTIONS:-}" == true || -x "$(xcrun -sdk macosx -f metal 2>/dev/null)" ]]; then
+        echo "error: Metal shader check failed" >&2
+        return 1
+    fi
     echo "Metal compiler unavailable. Runtime compilation requires a Metal device."
 }
 check_shaders
 target=aarch64-apple-darwin
 args=(--locked --release --target "$target" --manifest-path native/Cargo.toml)
-cargo test "${args[@]}" -- --nocapture
+if [[ "$(uname -m)" == arm64 ]]; then
+    cargo test "${args[@]}" -- --nocapture
+else
+    # Execute the same UI and data tests on the host, then link the arm64 binary.
+    CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --manifest-path native/Cargo.toml -- --nocapture
+fi
 cargo build "${args[@]}"
 install -m 755 "$CARGO_TARGET_DIR/$target/release/oxiranyl" "$exe"
 lipo -verify_arch arm64 "$exe"

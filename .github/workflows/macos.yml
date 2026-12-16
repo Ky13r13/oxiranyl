@@ -8,7 +8,8 @@ permissions:
 jobs:
   package:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac-build]')
-    runs-on: macos-15
+    # Cross-compile with the Apple SDK to avoid the hosted arm64 queue.
+    runs-on: macos-15-intel
     timeout-minutes: 25
     env:
       RUSTUP_TOOLCHAIN: stable
@@ -23,7 +24,14 @@ jobs:
           xcodebuild -version
           uname -m
       - name: Test, bundle and verify disk image
-        run: bash native/macos/package.sh
+        run: |
+          set -o pipefail
+          bash native/macos/package.sh 2>&1 | tee "$RUNNER_TEMP/package.log" || {
+            grep -iE 'error:|error\[|failed|panicked' "$RUNNER_TEMP/package.log" | tail -8 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }
       - name: Upload disk image and checksum
         uses: actions/upload-artifact@v4
         with:
