@@ -1,0 +1,233 @@
+use crate::{
+    compute::Cuda,
+    data::Molecule,
+    mesh::{Mesh, Protein},
+    render::{Camera, Draw, Renderer},
+};
+use eframe::egui::Ui;
+use glam::Vec3;
+use std::sync::{mpsc, Arc};
+#[derive(Clone, Copy, PartialEq)]
+struct Key {
+    system: usize,
+    style: usize,
+    full: bool,
+    center: Vec3,
+    revision: u64,
+}
+struct Request {
+    key: Key,
+    protein: Arc<Protein>,
+}
+struct Reply {
+    key: Key,
+    mesh: Mesh,
+    detail: String,
+}
+pub struct View {
+    field: Option<Draw>,
+    field_key: Option<(usize, i32)>,
+    pub camera: Camera,
+    pub style: usize,
+    pub full: bool,
+    pub focus: bool,
+    pub overlay: bool,
+    pub guides: bool,
+    renderer: Arc<Renderer>,
+    last: Option<Key>,
+    tx: mpsc::Sender<Request>,
+    rx: mpsc::Receiver<Reply>,
+    protein: Option<Draw>,
+    ligand: Option<Draw>,
+    stamp: String,
+    pub status: String,
+    pub revision: u64,
+    pub loading: bool,
+}
+impl View {
+    pub fn new(r: Arc<Renderer>) -> Self {
+        let (tx, requests) = mpsc::channel::<Request>();
+        let (out, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let cuda = Cuda::new();
+            while let Ok(mut req) = requests.recv() {
+                while let Ok(next) = requests.try_recv() {
+                    req = next
+                }
+                let key = req.key;
+                let now = std::time::Instant::now();
+                let (mesh, mut label) = if key.style == 0 {
+                    req.protein
+                        .surface(key.center, key.full, cuda.as_ref().ok())
+                } else {
+                    (req.protein.ribbon(key.center, key.full), "Ribbon".into())
+                };
+                if key.style == 0 {
+                    if let Err(ref e) = cuda {
+                        label += &format!(" · {e}")
+                    }
+                }
+                let detail = format!(
+                    "{} · {} triangles · {:.1} ms build",
+                    label,
+                    mesh.idx.len() / 3,
+                    now.elapsed().as_secs_f64() * 1000.
+                );
+                if out.send(Reply { key, mesh, detail }).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            field: None,
+            field_key: None,
+            camera: Camera::default(),
+            style: 0,
+            full: false,
+            focus: false,
+            overlay: false,
+            guides: true,
+            renderer: r,
+            last: None,
+            tx,
+            rx,
+            protein: None,
+            ligand: None,
+            stamp: String::new(),
+            status: String::new(),
+            revision: 0,
+            loading: false,
+        }
+    }
+    pub fn reset(&mut self) {
+        self.full = false;
+        self.focus = false;
+        self.camera = Camera::default()
+    }
+    pub fn field(&mut self, grid: &[f32], probe: usize, center: Vec3, cutoff: f32) {
+        let key = (grid.len() == 55 * 55 * 55).then_some((probe, (cutoff * 100.).round() as i32));
+        if self.field_key != key {
+            self.field_key = key;
+            self.field = key.and_then(|_| {
+                self.renderer
+                    .upload(&crate::mesh::probe_mesh(grid, center, cutoff))
+            });
+        }
+    }
+    pub fn toolbar(&mut self, ui: &mut Ui, has_focus: bool) {
+        ui.horizontal_wrapped(|ui| {
+            for (i, n) in ["Surface", "Ribbons", "Ligand only"]
+                .into_iter()
+                .enumerate()
+            {
+                ui.selectable_value(&mut self.style, i, n);
+            }
+            ui.separator();
+            if ui
+                .selectable_label(!self.full && !self.focus, "Pocket")
+                .clicked()
+            {
+                self.reset()
+            }
+            if ui.selectable_label(self.full, "Assembly").clicked() {
+                self.reset();
+                self.full = true;
+                self.camera.rot = glam::Quat::from_xyzw(-0.5, -0.5, -0.5, 0.5);
+                if self.style == 2 {
+                    self.style = 1
+                }
+            }
+            if has_focus && ui.selectable_label(self.focus, "Thr1 close-up").clicked() {
+                self.reset();
+                self.focus = true
+            }
+            if ui.button("Reset view").clicked() {
+                self.reset()
+            }
+        });
+    }
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        system: usize,
+        model: Option<Arc<Protein>>,
+        center: Vec3,
+        extent: f32,
+        focus: Option<Vec3>,
+        stamp: String,
+        mol: &Molecule,
+        overlay: Option<&Molecule>,
+    ) {
+        let full = self.full && model.is_some();
+        let (origin, radius) = if full {
+            let p = model.as_ref().unwrap();
+            (p.center, p.extent)
+        } else if self.focus && focus.is_some() {
+            (focus.unwrap(), 4.2)
+        } else {
+            (center, extent)
+        };
+        let key = model.as_ref().filter(|_| self.style != 2).map(|_| Key {
+            system,
+            style: self.style,
+            full,
+            center: if full { origin } else { center },
+            revision: self.revision,
+        });
+        if self.last != key {
+            self.last = key;
+            self.protein = None;
+            self.loading = false;
+            self.status.clear();
+            if let Some(key) = key {
+                self.loading = self
+                    .tx
+                    .send(Request {
+                        key,
+                        protein: model.unwrap(),
+                    })
+                    .is_ok();
+                self.status = if self.loading {
+                    "Preparing geometry…"
+                } else {
+                    "Geometry worker unavailable"
+                }
+                .into();
+            }
+        }
+        while let Ok(res) = self.rx.try_recv() {
+            if Some(res.key) == key {
+                self.loading = false;
+                self.protein = self.renderer.upload(&res.mesh);
+                self.status = res.detail;
+                ui.ctx().request_repaint();
+            }
+        }
+        if self.loading {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16))
+        }
+        let stamp = format!(
+            "{system}/{stamp}/{}/{}/{}",
+            self.overlay, self.guides, self.revision
+        );
+        if self.stamp != stamp {
+            let mut mesh = Mesh::default();
+            mol.draw(&mut mesh, false, self.guides);
+            if let Some(other) = overlay.filter(|_| self.overlay) {
+                other.draw(&mut mesh, true, self.guides)
+            }
+            self.ligand = self.renderer.upload(&mesh);
+            self.stamp = stamp;
+        }
+        let draws = self
+            .protein
+            .iter()
+            .chain(self.field.iter().filter(|_| system == 2))
+            .chain(self.ligand.iter())
+            .cloned()
+            .collect();
+        self.camera
+            .show(ui, &self.renderer, draws, origin, radius, !full);
+    }
+}

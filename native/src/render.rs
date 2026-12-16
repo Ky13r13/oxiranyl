@@ -1,0 +1,179 @@
+use crate::mesh::{Mesh, Vertex};
+use eframe::{
+    egui,
+    egui_wgpu::{self, CallbackResources, CallbackTrait, RenderState, ScreenDescriptor},
+};
+use glam::{Mat4, Quat, Vec3};
+use std::sync::Arc;
+use wgpu::{self as w, util::DeviceExt};
+
+#[derive(Clone)]
+pub struct Draw {
+    vertex: w::Buffer,
+    index: w::Buffer,
+    count: u32,
+}
+pub struct Renderer {
+    pipeline: w::RenderPipeline,
+    camera: w::Buffer,
+    bindings: w::BindGroup,
+    device: w::Device,
+}
+impl Renderer {
+    pub fn new(state: &RenderState) -> Arc<Self> {
+        let d = &state.device;
+        let shader = d.create_shader_module(w::include_wgsl!("scene.wgsl"));
+        let pipeline=d.create_render_pipeline(&w::RenderPipelineDescriptor{
+       label:Some("Oxiranyl molecular scene"),layout:None,
+       vertex:w::VertexState{module:&shader,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[w::VertexBufferLayout{
+       array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:w::VertexStepMode::Vertex,
+       attributes:&w::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32]}]},
+       fragment:Some(w::FragmentState{module:&shader,entry_point:Some("fs"),compilation_options:Default::default(),
+           targets:&[Some(state.target_format.into())]}),
+       primitive:Default::default(),depth_stencil:Some(w::DepthStencilState{format:w::TextureFormat::Depth24Plus,
+           depth_write_enabled:true,depth_compare:w::CompareFunction::Less,stencil:Default::default(),bias:Default::default()}),
+       multisample:w::MultisampleState{count:4,..Default::default()},multiview:None,cache:None});
+        let camera = d.create_buffer(&w::BufferDescriptor {
+            label: Some("Camera"),
+            size: 112,
+            usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bindings = d.create_bind_group(&w::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[w::BindGroupEntry {
+                binding: 0,
+                resource: camera.as_entire_binding(),
+            }],
+        });
+        Arc::new(Self {
+            pipeline,
+            camera,
+            bindings,
+            device: d.clone(),
+        })
+    }
+    pub fn upload(&self, m: &Mesh) -> Option<Draw> {
+        if m.idx.is_empty() {
+            return None;
+        }
+        let buffer = |contents: &[u8], usage| {
+            self.device
+                .create_buffer_init(&w::util::BufferInitDescriptor {
+                    label: None,
+                    usage,
+                    contents,
+                })
+        };
+        Some(Draw {
+            vertex: buffer(bytemuck::cast_slice(&m.v), w::BufferUsages::VERTEX),
+            index: buffer(bytemuck::cast_slice(&m.idx), w::BufferUsages::INDEX),
+            count: m.idx.len() as u32,
+        })
+    }
+}
+pub struct Camera {
+    pub rot: Quat,
+    pub zoom: f32,
+    pub pan: egui::Vec2,
+    pub clip: f32,
+    pub strength: f32,
+}
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            rot: Quat::from_xyzw(0.5, 0.5, 0.5, 0.5),
+            zoom: 1.,
+            pan: egui::Vec2::ZERO,
+            clip: 1.5,
+            strength: 0.85,
+        }
+    }
+}
+impl Camera {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        renderer: &Arc<Renderer>,
+        draws: Vec<Draw>,
+        center: Vec3,
+        extent: f32,
+        clip: bool,
+    ) {
+        let (rect, r) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+        if rect.width() < 1. || rect.height() < 1. {
+            return;
+        }
+        let delta = r.drag_delta();
+        if r.dragged_by(egui::PointerButton::Secondary) || ui.input(|i| i.modifiers.shift) {
+            self.pan += delta
+        } else if r.dragged() {
+            self.rot = (Quat::from_rotation_y(delta.x * 0.009)
+                * Quat::from_rotation_x(delta.y * 0.009)
+                * self.rot)
+                .normalize()
+        }
+        if r.hovered() {
+            self.zoom = (self.zoom * ui.input(|i| (i.smooth_scroll_delta.y * 0.0025).exp()))
+                .clamp(0.1, 40.);
+        }
+        if r.double_clicked() {
+            *self = Self::default()
+        }
+        let w = rect.width();
+        let h = rect.height();
+        let scale = self.zoom * w.min(h) / extent.max(0.01);
+        let mut uniform = [[0.; 4]; 7];
+        uniform[..4].copy_from_slice(&Mat4::from_quat(self.rot).to_cols_array_2d());
+        uniform[4] = center.extend(0.21 / extent.max(32.)).to_array();
+        uniform[5] = [
+            scale / w,
+            scale / h,
+            2. * self.pan.x / w,
+            -2. * self.pan.y / h,
+        ];
+        uniform[6] = [if clip { self.clip } else { 1e6 }, self.strength, 0., 0.];
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            Frame {
+                renderer: renderer.clone(),
+                draws,
+                uniform,
+            },
+        ));
+        r.on_hover_cursor(egui::CursorIcon::Grab);
+    }
+}
+struct Frame {
+    renderer: Arc<Renderer>,
+    draws: Vec<Draw>,
+    uniform: [[f32; 4]; 7],
+}
+impl CallbackTrait for Frame {
+    fn prepare(
+        &self,
+        _: &w::Device,
+        q: &w::Queue,
+        _: &ScreenDescriptor,
+        _: &mut w::CommandEncoder,
+        _: &mut CallbackResources,
+    ) -> Vec<w::CommandBuffer> {
+        q.write_buffer(&self.renderer.camera, 0, bytemuck::bytes_of(&self.uniform));
+        vec![]
+    }
+    fn paint(
+        &self,
+        _: egui::PaintCallbackInfo,
+        p: &mut w::RenderPass<'static>,
+        _: &CallbackResources,
+    ) {
+        p.set_pipeline(&self.renderer.pipeline);
+        p.set_bind_group(0, &self.renderer.bindings, &[]);
+        for d in &self.draws {
+            p.set_vertex_buffer(0, d.vertex.slice(..));
+            p.set_index_buffer(d.index.slice(..), w::IndexFormat::Uint32);
+            p.draw_indexed(0..d.count, 0, 0..1);
+        }
+    }
+}

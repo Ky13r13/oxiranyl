@@ -1,0 +1,400 @@
+use crate::compute::Cuda;
+use glam::Vec3 as V;
+use serde_json::Value;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
+pub struct Vertex {
+    p: V,
+    n: V,
+    c: V,
+    layer: f32,
+}
+#[derive(Default)]
+pub struct Mesh {
+    pub v: Vec<Vertex>,
+    pub idx: Vec<u32>,
+}
+pub const GOLD: V = V::new(1., 0.59, 0.095);
+pub const TEAL: V = V::new(0.04, 0.71, 0.63);
+pub const VIOLET: V = V::new(0.59, 0.32, 1.);
+pub fn element(sym: &str, base: V) -> V {
+    match sym {
+        "N" | "NA" => V::new(0.23, 0.42, 1.),
+        "O" | "OA" => V::new(1., 0.19, 0.2),
+        "S" | "SA" => V::new(1., 0.82, 0.1),
+        "F" | "Cl" => V::new(0.3, 0.83, 0.38),
+        "H" => V::splat(0.94),
+        _ => base,
+    }
+}
+pub fn vec3(a: &Value) -> V {
+    V::from_array(std::array::from_fn(|i| a[i].as_f64().unwrap() as f32))
+}
+pub fn list(a: &Value) -> &[Value] {
+    a.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+impl Mesh {
+    fn point(&mut self, p: V, n: V, c: V, layer: f32) -> u32 {
+        let id = self.v.len() as u32;
+        self.v.push(Vertex { p, n, c, layer });
+        id
+    }
+    fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+        self.idx.extend([a, b, c, a, c, d])
+    }
+    pub fn sphere(&mut self, p: V, r: f32, c: V) {
+        let mut prev = 0;
+        for j in 0..=14 {
+            let (s, t) = (std::f32::consts::PI * j as f32 / 14.).sin_cos();
+            for i in 0..=20 {
+                let (a, b) = (std::f32::consts::TAU * i as f32 / 20.).sin_cos();
+                let n = V::new(s * a, s * b, t);
+                let k = self.point(p + n * r, n, c, 1.);
+                if i > 0 && j > 0 {
+                    self.quad(k - 21, prev - 21, prev, k)
+                }
+                prev = k;
+            }
+        }
+    }
+    pub fn cylinder(&mut self, a: V, b: V, r: f32, c: V) {
+        if a.distance_squared(b) < 1e-9 {
+            return;
+        }
+        let axis = (a - b).normalize();
+        let (u, v) = axis.any_orthonormal_pair();
+        for j in 0..=16 {
+            let (s, t) = (std::f32::consts::TAU * j as f32 / 16.).sin_cos();
+            let normal = u * s + v * t;
+            let k = self.point(a + normal * r, normal, c, 1.);
+            self.point(b + normal * r, normal, c, 1.);
+            if j > 0 {
+                self.quad(k - 2, k - 1, k + 1, k)
+            }
+        }
+    }
+    pub fn ligand(&mut self, p: &[V], colors: &[V], bonds: &[[usize; 2]], r: f32) {
+        for (&x, &c) in p.iter().zip(colors) {
+            self.sphere(x, r * 1.34, c)
+        }
+        for &[i, j] in bonds {
+            let mid = (p[i] + p[j]) * 0.5;
+            self.cylinder(p[i], mid, r, colors[i]);
+            self.cylinder(mid, p[j], r, colors[j]);
+        }
+    }
+    pub fn dash(&mut self, a: V, b: V) {
+        let n = (a.distance(b) * 1.4).ceil().max(1.);
+        for i in 0..n as usize {
+            self.cylinder(
+                a.lerp(b, i as f32 / n),
+                a.lerp(b, (i as f32 + 0.55) / n),
+                0.074,
+                VIOLET,
+            )
+        }
+    }
+}
+#[derive(Default)]
+pub struct Protein {
+    pub atoms: Vec<(V, f32)>,
+    chain: Vec<(V, V, char, usize)>,
+    pub center: V,
+    pub extent: f32,
+}
+impl Protein {
+    pub fn read(rows: &Value, ranges: &Value) -> Self {
+        let mut s = Self::default();
+        let mut prev = ("", -999);
+        let mut segment = 0;
+        let (mut low, mut high) = (V::splat(f32::MAX), V::splat(f32::MIN));
+        for row in list(rows) {
+            let aa = list(row);
+            let chain = aa[0].as_str().unwrap();
+            let num = aa[1].as_i64().unwrap();
+            let xyz = |i: usize| {
+                V::from_array(std::array::from_fn(|k| {
+                    aa[i * 3 + k + 3].as_f64().unwrap() as f32 * 0.001
+                }))
+            };
+            let mut kind = 'L';
+            for r in list(ranges) {
+                if r[0] == chain && r[1].as_i64().unwrap() <= num && r[2].as_i64().unwrap() >= num {
+                    kind = r[3].as_str().unwrap().chars().next().unwrap();
+                    break;
+                }
+            }
+            if prev != (chain, num - 1)
+                || s.chain.last().is_some_and(|a| a.0.distance(xyz(1)) > 4.4)
+            {
+                segment += 1
+            }
+            prev = (chain, num);
+            s.chain.push((xyz(1), xyz(3) - xyz(2), kind, segment));
+            let imported;
+            let symbols = if let Some(s) = aa[2].as_str() {
+                s
+            } else {
+                imported = list(&aa[2])
+                    .iter()
+                    .map(|a| a.as_str().unwrap().chars().next().unwrap())
+                    .collect::<String>();
+                &imported
+            };
+            for (i, sym) in symbols.chars().enumerate() {
+                let p = xyz(i);
+                low = low.min(p);
+                high = high.max(p);
+                s.atoms.push((
+                    p,
+                    match sym {
+                        'O' => 1.52,
+                        'N' => 1.55,
+                        'S' => 1.8,
+                        _ => 1.70,
+                    },
+                ));
+            }
+        }
+        s.center = (high + low) * 0.5;
+        s.extent = s
+            .atoms
+            .iter()
+            .map(|a| s.center.distance(a.0))
+            .fold(0., f32::max)
+            + 5.;
+        s
+    }
+    pub fn ribbon(&self, center: V, full: bool) -> Mesh {
+        let mut m = Mesh::default();
+        let mut last_dir = V::ZERO;
+        let mut joined = false;
+        for i in 0..self.chain.len().saturating_sub(1) {
+            let (p, o, kind, id) = self.chain[i];
+            let q = self.chain[i + 1].0;
+            if self.chain[i + 1].3 != id || (!full && p.distance(center) > 25.) {
+                joined = false;
+                last_dir = V::ZERO;
+                continue;
+            }
+            let at = |d: isize| {
+                self.chain
+                    .get(i.wrapping_add_signed(d))
+                    .filter(|r| r.3 == id)
+                    .map(|r| r.0)
+                    .unwrap_or(if d < 0 { p } else { q })
+            };
+            let mut dir = if kind == 'H' {
+                at(2) - at(-2) + (q - at(-1)) * 0.35
+            } else {
+                o
+            }
+            .normalize_or_zero();
+            if last_dir.dot(dir) < 0. {
+                dir = -dir
+            }
+            if last_dir == V::ZERO {
+                last_dir = dir
+            }
+            let color = [
+                V::new(0.35, 0.63, 0.91),
+                V::new(0.40, 0.76, 0.73),
+                V::new(0.63, 0.58, 0.87),
+                V::new(0.49, 0.68, 0.78),
+            ][id % 4];
+            let steps = if full { 5 } else { 10 };
+            for j in 0..steps {
+                let t = j as f32 / steps as f32;
+                let b = 1. - t;
+                let a = at(-1);
+                let d = at(2);
+                let point = (b * b * b * a
+                    + (4. - 6. * t * t + 3. * t * t * t) * p
+                    + (4. - 6. * b * b + 3. * b * b * b) * q
+                    + t * t * t * d)
+                    / 6.;
+                let tangent = (-3. * b * b * a
+                    + (-12. * t + 9. * t * t) * p
+                    + (12. * b - 9. * b * b) * q
+                    + 3. * t * t * d)
+                    .normalize_or_zero();
+                let normal = tangent.cross(last_dir.lerp(dir, t)).normalize_or_zero();
+                let across = normal.cross(tangent);
+                let width = match kind {
+                    'E' if self.chain[i + 1].2 != 'E' => 1.75 * b + 0.05,
+                    'H' => 1.16,
+                    'E' => 1.,
+                    _ => 0.17,
+                };
+                for side in 0..=6 {
+                    let (s, c) = (std::f32::consts::TAU * side as f32 / 6.).sin_cos();
+                    let k = m.point(
+                        point + width * c * across + s * 0.15 * normal,
+                        (normal * s * width + across * c * 0.15).normalize_or_zero(),
+                        color,
+                        0.,
+                    );
+                    if joined && side > 0 {
+                        m.quad(k - 8, k - 7, k, k - 1)
+                    }
+                }
+                joined = true;
+            }
+            last_dir = dir;
+        }
+        m
+    }
+    pub fn surface(&self, center: V, full: bool, gpu: Option<&Cuda>) -> (Mesh, String) {
+        let n = if full { 160usize } else { 112 };
+        let h = if full {
+            2. * self.extent / (n - 1) as f32
+        } else {
+            0.38
+        };
+        let origin = center - V::splat((n - 1) as f32 * h * 0.5);
+        let atoms: Vec<_> = self
+            .atoms
+            .iter()
+            .filter(|a| full || a.0.distance(center) < 19.)
+            .map(|(p, r)| ((*p - origin) / h).extend(*r).to_array())
+            .collect();
+        let result = gpu.map(|g| g.density(&atoms, n as u32, h));
+        let (density, label) = match result {
+            Some(Ok(grid)) => (grid, "CUDA".to_string()),
+            failure => (
+                density_cpu(&atoms, n, h),
+                match failure {
+                    Some(Err(e)) => format!("CPU fallback · {e}"),
+                    _ => "CPU".into(),
+                },
+            ),
+        };
+        (surface_nets(&density, origin, h, n), label)
+    }
+}
+fn density_cpu(a: &[[f32; 4]], n: usize, h: f32) -> Vec<f32> {
+    let mut g = vec![0.; n * n * n];
+    for &[x, y, z, r] in a {
+        let r = 2. * r / h;
+        let span = |q: f32| ((q - r) as usize)..=((q + r) as usize).min(n - 1);
+        for k in span(z) {
+            for j in span(y) {
+                for i in span(x) {
+                    let d = V::new(i as f32 - x, j as f32 - y, k as f32 - z);
+                    let w = (1. - d.length_squared() / (r * r)).max(0.);
+                    g[i + n * (j + n * k)] += w * w * w * w;
+                }
+            }
+        }
+    }
+    g
+}
+// One vertex per crossed cell. Join the four incident cells for each crossed edge.
+pub fn probe_mesh(grid: &[f32], center: V, cutoff: f32) -> Mesh {
+    if grid.len() != 55 * 55 * 55 {
+        return Mesh::default();
+    }
+    let f: Vec<_> = grid
+        .iter()
+        .map(|&value| 0.75f32.powi(4) + cutoff - value)
+        .collect();
+    let mut mesh = surface_nets(&f, center - V::splat(27. * 0.375), 0.375, 55);
+    for v in &mut mesh.v {
+        v.c = V::new(0.10, 0.80, 0.73);
+        v.layer = 0.3;
+    }
+    mesh
+}
+fn surface_nets(field: &[f32], origin: V, h: f32, n: usize) -> Mesh {
+    let mut m = Mesh::default();
+    let mut ids = vec![u32::MAX; field.len()];
+    let step = [1, n, n * n];
+    let offsets = [0, 1, n, n + 1, n * n, n * n + 1, n * n + n, n * n + n + 1];
+    let iso = 0.75f32.powi(4);
+    for z in 0..n - 1 {
+        for y in 0..n - 1 {
+            for x in 0..n - 1 {
+                let i = x + n * (y + n * z);
+                let a = offsets.map(|s| field[i + s] - iso);
+                if a.iter().all(|&v| v >= 0.) || a.iter().all(|&v| v < 0.) {
+                    continue;
+                }
+                let mut p = V::ZERO;
+                let mut count = 0.;
+                let mut normal = V::ZERO;
+                for k in 0..3 {
+                    let bit = 1 << k;
+                    for j in 0..8 {
+                        if j & bit != 0 {
+                            continue;
+                        }
+                        let (u, v) = (a[j], a[j + bit]);
+                        normal[k] += u - v;
+                        if (u >= 0.) != (v >= 0.) {
+                            p += V::new(
+                                (j & 1) as f32,
+                                ((j >> 1) & 1) as f32,
+                                ((j >> 2) & 1) as f32,
+                            );
+                            p[k] += u / (u - v);
+                            count += 1.;
+                        }
+                    }
+                }
+                let world = origin + (V::new(x as f32, y as f32, z as f32) + p / count) * h;
+                ids[i] = m.point(
+                    world,
+                    normal.normalize_or_zero(),
+                    V::new(0.79, 0.84, 0.91),
+                    0.,
+                );
+                if x * y * z > 0 {
+                    for k in 0..3 {
+                        if (a[0] >= 0.) == (a[1 << k] >= 0.) {
+                            continue;
+                        }
+                        let (u, v) = (step[(k + 1) % 3], step[(k + 2) % 3]);
+                        m.quad(ids[i], ids[i - u], ids[i - u - v], ids[i - v]);
+                    }
+                }
+            }
+        }
+    }
+    m
+}
+#[test]
+fn single_atom_surface() {
+    let n = 24;
+    let g = density_cpu(&[[12., 12., 12., 1.7]], n, 0.25);
+    let m = surface_nets(&g, V::splat(-3.), 0.25, n);
+    assert!(m.idx.len() > 1000 && m.idx.iter().all(|&i| (i as usize) < m.v.len()));
+    assert!(m
+        .v
+        .iter()
+        .all(|v| (v.p.length() - 1.7).abs() < 0.05 && v.n.dot(v.p) > 1.5));
+}
+
+#[test]
+#[ignore = "requires a CUDA driver"]
+fn cuda_density_matches_cpu() {
+    let positions: Vec<_> = (0..4096)
+        .map(|i| {
+            [
+                (i % 16) as f32 * 3.3 - 1.2,
+                ((i / 16) % 16) as f32 * 3.4,
+                (i / 256) as f32 * 3.7 + 0.1,
+                if i % 2 == 0 { 1.7 } else { 1.52 },
+            ]
+        })
+        .collect();
+    let cpu = density_cpu(&positions, 56, 0.38);
+    let gpu = Cuda::new().unwrap().density(&positions, 56, 0.38).unwrap();
+    let mut err = 0f32;
+    for (x, y) in cpu.iter().zip(&gpu) {
+        assert!(y.is_finite());
+        err = err.max((x - y).abs());
+    }
+    println!("Max absolute field error {err} across {} points", gpu.len());
+    assert!(err < 0.0001);
+}

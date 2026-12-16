@@ -1,12 +1,18 @@
 # Oxiranyl
 
-Oxiranyl is the new name for the ChemFlow Phase I inspector. The command-line inspector and the local GUI share a V2000 parser and the same report writer. The original `chemflow` module, schema 1 keys and Markdown heading remain compatible with existing scripts and reports.
+Oxiranyl opens as a native Rust desktop application. The Windows build renders in Vulkan and uses the NVIDIA CUDA driver for molecular surface density and synthetic numerical controls. The original ChemFlow command line and browser edition remain available separately.
 
 Start with the [workflow and controls](docs/guide.md), [Tv20S and PyMOL evidence](docs/tv20s-review.md) and [scientific audit prompt](docs/oxiranyl-prompt.md). Docking opens by default. Select **Workspace** for the file inspector.
 
 ## Open the workspace
 
-On Windows, double-click **Oxiranyl.cmd** from the project folder. It prefers the separate RDKit environment in LocalAppData, then the existing `.venv`, then Python on PATH. For the basic inspector you can also run either command below from the project root.
+On Windows, double-click **Oxiranyl.cmd**. This starts `build/native-target/release/oxiranyl.exe` without an HTTP listener, browser or terminal session. A fresh checkout requires Rust and a Windows linker for the first build. Use **Build Oxiranyl.cmd** after source changes. See [desktop setup and GPU verification](docs/native.md) for prerequisites, native controls and remaining differences.
+
+The executable embeds the viewer, saved public results, worksheet calculations and validation summary. Optional chemistry actions use the existing isolated tools over standard input and output. Use only public or synthetic inputs in this tree.
+
+## Browser edition
+
+The controls and Python setup below describe the retained browser edition. **Oxiranyl browser.cmd** prefers the separate RDKit environment in LocalAppData, then the existing `.venv`, then Python on PATH. For the basic browser inspector you can also run either command below from the project root.
 
     .\.venv\Scripts\python.exe -m oxiranyl gui
     python -m oxiranyl gui

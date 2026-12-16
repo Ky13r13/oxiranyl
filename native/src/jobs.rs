@@ -1,0 +1,384 @@
+use crate::mesh::list;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use eframe::egui::{self, Ui};
+use serde_json::{json, Value as J};
+use std::{
+    io::Write,
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::mpsc,
+};
+pub fn save(name: &str, bytes: &[u8]) -> String {
+    if let Some(p) = rfd::FileDialog::new().set_file_name(name).save_file() {
+        match std::fs::write(p, bytes) {
+            Ok(_) => "Saved".into(),
+            Err(_) => "Could not write file".into(),
+        }
+    } else {
+        String::new()
+    }
+}
+pub fn pick(ext: &[&str], limit: u64) -> Result<Option<(String, String)>, String> {
+    let Some(p) = rfd::FileDialog::new()
+        .add_filter("Supported files", ext)
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    if p.metadata().map_err(|_| "Cannot open file")?.len() > limit {
+        return Err("Input exceeds the size limit".into());
+    }
+    let s = std::fs::read_to_string(&p).map_err(|_| "Select a UTF-8 text file")?;
+    Ok(Some((
+        p.file_name().unwrap().to_string_lossy().into_owned(),
+        s,
+    )))
+}
+fn invoke(job: J) -> Result<J, String> {
+    let root = std::env::current_exe()
+        .ok()
+        .and_then(|p| {
+            p.ancestors()
+                .skip(1)
+                .take(if cfg!(test) { 10 } else { 5 })
+                .find(|d| {
+                    d.join("chemflow/custom.py").is_file() && d.join("native/Cargo.toml").is_file()
+                })
+                .map(PathBuf::from)
+        })
+        .ok_or("This operation needs the Oxiranyl project and its isolated chemistry tools.")?;
+    let home = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let rd = home.join("Oxiranyl/rdkit-313/Scripts/python.exe");
+    let python = if rd.is_file() {
+        rd
+    } else {
+        root.join(if cfg!(windows) {
+            ".venv/Scripts/python.exe"
+        } else {
+            ".venv/bin/python"
+        })
+    };
+    let mut cmd = Command::new(python);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .current_dir(root)
+        .args(["-X", "utf8", "-c", include_str!("../worker.py")])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Isolated Python worker unavailable")?;
+    let sent = child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(job.to_string().as_bytes());
+    let res = child.wait_with_output().map_err(|_| "Worker interrupted")?;
+    if sent.is_err() || !res.status.success() {
+        return Err("Worker failed. Check the installed environment.".into());
+    }
+    let result: J = serde_json::from_slice(&res.stdout).map_err(|_| "Invalid worker response")?;
+    if let Some(e) = result["error"].as_str() {
+        return Err(e.to_owned());
+    }
+    Ok(result)
+}
+#[derive(Default)]
+pub struct Jobs {
+    pub(crate) rx: Option<mpsc::Receiver<Result<J, String>>>,
+    pub status: String,
+    pub action: String,
+    pub ligand: String,
+    pub panel: String,
+    pub protein: usize,
+    pub coordinates: String,
+    pub filename: String,
+    pub rigid: String,
+    pub center: [f32; 3],
+    pub size: f32,
+    pub confirmed: bool,
+    pub custom: J,
+    pub predictions: J,
+    pub props: J,
+    pub report: J,
+    pub scheme: J,
+    pub step: usize,
+    pub reaction: String,
+    pub grid: Vec<f32>,
+    pub probe: usize,
+    pub slice: usize,
+    pub benchmark: J,
+}
+pub const PROBES: [&str; 5] = ["C_H", "C_P", "N_A", "N_D", "O_A"];
+impl Jobs {
+    pub fn busy(&self) -> bool {
+        self.rx.is_some()
+    }
+    pub fn submit(&mut self, job: J) {
+        if self.busy() {
+            return;
+        }
+        self.action = job["action"].as_str().unwrap().to_owned();
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.status = "Running…".to_string();
+        self.confirmed = false;
+        std::thread::spawn(move || {
+            let _ = tx.send(invoke(job));
+        });
+    }
+    pub fn file(&mut self, action: &str, name: &str, data: &str) {
+        self.submit(json!({"action":action,"name":name,"bytes":STANDARD.encode(data)}))
+    }
+    pub fn poll(&mut self, ctx: &egui::Context) -> Option<String> {
+        let rx = self.rx.as_ref()?;
+        ctx.request_repaint_after(std::time::Duration::from_millis(90));
+        let msg = match rx.try_recv() {
+            Ok(r) => r,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            _ => Err("Worker stopped".into()),
+        };
+        self.rx = None;
+        let v = match msg {
+            Err(e) => {
+                self.status = e;
+                return None;
+            }
+            Ok(v) => v,
+        };
+        self.status = "Complete".into();
+        match self.action.as_str() {
+            "bundle" => {
+                if let Ok(x) = STANDARD.decode(v["zip"].as_str().unwrap_or_default()) {
+                    self.status = save("inspection.zip", &x)
+                }
+            }
+            "properties" => self.props = v,
+            "report" => self.report = v,
+            "scheme" => {
+                self.scheme = v;
+                self.step = 0;
+            }
+            "grid" => {
+                self.grid = list(&v)
+                    .iter()
+                    .map(|x| x.as_f64().unwrap() as f32)
+                    .collect()
+            }
+            "benchmark" => self.benchmark = v,
+            "bbb" | "sar" => self.predictions[&self.action] = v,
+            _ => self.custom = v,
+        }
+        Some(self.action.clone())
+    }
+    pub fn form(&mut self, ui: &mut Ui, action: &str) {
+        ui.heading(match action {
+            "dock" => "Docking study",
+            "bbb" => "BBB classification",
+            _ => "SAR regression",
+        });
+        ui.label("Public or synthetic inputs only. Requires the isolated study tools.");
+        ui.add_enabled_ui(!self.busy(), |ui| {
+            let mut edited = false;
+            if action == "dock" {
+                ui.horizontal_wrapped(|ui| {
+                    for (k, s) in ["Tv20S · 8P0T", "Human · 9RKZ", "ABL · 1IEP", "Import"]
+                        .iter()
+                        .enumerate()
+                    {
+                        edited |= ui.selectable_value(&mut self.protein, k, *s).changed()
+                    }
+                });
+                if self.protein == 3 {
+                    if ui.button("Choose PDB or mmCIF").clicked() {
+                        match pick(&["pdb", "cif", "mmcif"], 24000000) {
+                            Ok(Some((name, s))) => {
+                                self.coordinates = s;
+                                self.filename = name;
+                                edited = true
+                            }
+                            Err(e) => self.status = e,
+                            _ => (),
+                        }
+                    }
+                    ui.label(&self.filename);
+                }
+                if ui
+                    .button(if self.rigid.is_empty() {
+                        "Open reviewed PDBQT"
+                    } else {
+                        "Replace PDBQT"
+                    })
+                    .clicked()
+                {
+                    match pick(&["pdbqt"], 12000000) {
+                        Ok(Some((_, s))) => {
+                            self.rigid = s;
+                            edited = true
+                        }
+                        Err(e) => self.status = e,
+                        _ => (),
+                    }
+                }
+                ui.label("Box center X, Y, Z and side length (Å)");
+                ui.horizontal_wrapped(|ui| {
+                    for x in &mut self.center {
+                        edited |= ui.add(egui::DragValue::new(x).speed(0.1)).changed()
+                    }
+                    edited |= ui
+                        .add(egui::DragValue::new(&mut self.size).range(8.0..=32.))
+                        .changed()
+                });
+            }
+            ui.label("Ligand · isomeric SMILES or one molecule");
+            edited |= ui
+                .add(
+                    egui::TextEdit::multiline(&mut self.ligand)
+                        .hint_text("Paste a ligand or import a file")
+                        .desired_rows(2)
+                        .desired_width(300.),
+                )
+                .changed();
+            if ui.button("Import MOL / SDF / SMI").clicked() {
+                match pick(&["mol", "sdf", "smi"], 300000) {
+                    Ok(Some((_, s))) => {
+                        self.ligand = s;
+                        edited = true
+                    }
+                    Err(e) => self.status = e,
+                    _ => (),
+                }
+            }
+            if action == "sar" {
+                if ui
+                    .button(if self.panel.is_empty() {
+                        "Choose reviewed assay CSV"
+                    } else {
+                        "Replace assay CSV"
+                    })
+                    .clicked()
+                {
+                    match pick(&["csv"], 3000000) {
+                        Ok(Some((_, s))) => {
+                            self.panel = s;
+                            edited = true
+                        }
+                        Err(e) => self.status = e,
+                        _ => (),
+                    }
+                }
+                ui.label("One matched endpoint. Keep independent test series separate.");
+            }
+            if edited {
+                self.confirmed = false;
+                self.predictions = J::Null;
+                self.status.clear();
+            }
+            ui.checkbox(
+                &mut self.confirmed,
+                "I reviewed the inputs and authorize this run",
+            );
+            let key = match self.protein {
+                0 => "8p0t",
+                1 => "9rkz",
+                2 => "1iep",
+                _ if self.filename.to_lowercase().ends_with(".pdb") => "pdb",
+                _ => "cif",
+            };
+            let mut mode = None;
+            if action == "dock"
+                && ui
+                    .add_enabled(self.confirmed, egui::Button::new("Preview protein"))
+                    .clicked()
+            {
+                mode = Some("structure")
+            }
+            if ui
+                .add_enabled(
+                    self.confirmed
+                        && !self.ligand.trim().is_empty()
+                        && (action != "dock" || !self.rigid.is_empty()),
+                    egui::Button::new("Run study"),
+                )
+                .clicked()
+            {
+                mode = Some(action)
+            }
+            if let Some(mode) = mode {
+                let mut payload = json!({"action":mode,"confirmed":true});
+                if action == "dock" {
+                    payload["protein"] = json!(key);
+                    if self.protein == 3 {
+                        payload["coordinates"] = json!(self.coordinates)
+                    }
+                }
+                if mode != "structure" {
+                    payload["ligand"] = json!(self.ligand)
+                }
+                if mode == "dock" {
+                    payload["center"] = json!(self.center);
+                    payload["size"] = json!(self.size);
+                    payload["receptor"] = json!(self.rigid)
+                }
+                if mode == "sar" {
+                    payload["panel"] = json!(self.panel)
+                }
+                self.submit(payload);
+            }
+        });
+    }
+    pub fn pilot(&mut self, ui: &mut Ui, kind: &str) {
+        ui.collapsing("Run public benchmark", |ui| {
+            ui.label("The new run is separate from the bundled snapshot.");
+            if ui
+                .add_enabled(
+                    !self.busy(),
+                    egui::Button::new(if kind == "bbb" {
+                        "Confirm and evaluate B3DB"
+                    } else {
+                        "Confirm and run six 1IEP searches"
+                    }),
+                )
+                .clicked()
+            {
+                self.submit(json!({"action":"benchmark","type":kind,"confirmed":true}))
+            }
+            if self.benchmark["study"] == kind {
+                export(ui, &self.benchmark, "benchmark.json", &mut self.status);
+            }
+        });
+    }
+}
+pub fn export(ui: &mut Ui, obj: &J, name: &str, status: &mut String) {
+    if ui.button("Export JSON").clicked() {
+        *status = save(name, &serde_json::to_vec_pretty(obj).unwrap())
+    }
+}
+pub fn report(ui: &mut Ui, obj: &J) {
+    if obj.is_null() {
+        return;
+    }
+    egui::ScrollArea::both()
+        .id_salt("result")
+        .max_height(320.)
+        .show(ui, |ui| {
+            ui.monospace(serde_json::to_string_pretty(obj).unwrap());
+        });
+}
+
+#[test]
+#[ignore = "requires the project inspector environment"]
+fn synthetic_pipe() {
+    let source = include_bytes!("../../examples/pair.sdf");
+    let result =
+        invoke(json!({"action":"report","name":"pair.sdf","bytes":STANDARD.encode(source)}))
+            .unwrap();
+    assert_eq!(list(&result["records"]).len(), 2);
+    assert!(invoke(json!({"action":"bbb","confirmed":false})).is_err());
+}

@@ -1,0 +1,63 @@
+"""One explicit operation over stdin/stdout. No server or shared session."""
+import base64
+import io
+import json
+from pathlib import Path
+import sys
+from zipfile import ZipFile
+
+from chemflow import custom, studies
+from chemflow.intake import records_from_bytes
+from chemflow.report import report_files
+
+
+def dispatch(job):
+    action = job["action"]
+    if action in custom.TOOLS:
+        if action != "dock":
+            return custom.execute(json.dumps(job).encode())
+        model = json.loads(custom.execute(json.dumps(dict(job, action="structure")).encode()))
+        result = json.loads(custom.execute(json.dumps(job).encode()))
+        if result["source"]["sha256"] != model["sha256"]:
+            raise ValueError("Mismatched receptor frame")
+        result["model"] = model
+        return json.dumps(result).encode()
+    if action == "benchmark":
+        if job.get("confirmed") is not True or job["type"] not in ("docking", "bbb"):
+            raise ValueError("Review the benchmark first")
+        studies.execute(job["type"])
+        return studies.latest(job["type"]).read_bytes()
+    if action == "grid":
+        return studies.grid(job["probe"], job["run"])
+    path = Path(job["name"])
+    if path.name != job["name"]:
+        raise ValueError("Expected a filename only")
+    raw = base64.b64decode(job["bytes"], validate=True)
+    if not 0 < len(raw) <= 8 * 1024 * 1024:
+        raise ValueError("Choose a file up to 8 MiB")
+    if action == "scheme":
+        from chemflow.scheme import scheme_json
+        return scheme_json(raw, path.suffix.lower())
+    records = records_from_bytes(raw, path.suffix.lower())
+    if action == "properties":
+        from chemflow.properties import properties_json
+        return properties_json(path, raw, records)
+    files = report_files(path, raw, records)
+    if action == "bundle":
+        archive = io.BytesIO()
+        with ZipFile(archive, "w") as z:
+            for name, content in files.items():
+                z.writestr(name, content)
+        return json.dumps({"zip": base64.b64encode(archive.getvalue()).decode()}).encode()
+    if action != "report":
+        raise ValueError("Unsupported operation")
+    return files["report.json"]
+
+
+if __name__ == "__main__":
+    try:
+        reply = dispatch(json.load(sys.stdin.buffer))
+    except (ValueError, OSError, KeyError, ImportError, RuntimeError) as exc:
+        reply = json.dumps({"error": str(exc)[:240] if isinstance(exc, ValueError)
+                            else "Check the local tools and public inputs."}).encode()
+    sys.stdout.buffer.write(reply)

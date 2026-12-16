@@ -1,0 +1,282 @@
+use crate::mesh::*;
+use glam::Vec3 as V;
+use serde_json::Value as J;
+use std::sync::Arc;
+pub fn json(s: &str) -> J {
+    serde_json::from_str(s).expect("invalid bundled evidence")
+}
+pub struct Data {
+    pub tv: J,
+    pub cp: J,
+    pub cf: J,
+    pub abl: J,
+    pub bbb: J,
+    pub sar: J,
+    pub structures: [Arc<Protein>; 2],
+}
+impl Data {
+    pub fn new() -> Self {
+        let display = json(include_str!("../../chemflow/web/protein-display.json"));
+        let tv = json(include_str!("../../chemflow/web/tv20s.json"));
+        let cp = json(include_str!("../../chemflow/web/tv-results.json"));
+        let cf = json(include_str!(concat!(env!("OUT_DIR"), "/cfz.json")));
+        let abl = json(include_str!("../data/docking.json"));
+        let bbb = json(include_str!("../data/bbb.json"));
+        let sar = json(
+            include_str!("../../chemflow/web/sar-data.js")
+                .trim()
+                .trim_end_matches(';')
+                .split_once('=')
+                .unwrap()
+                .1,
+        );
+        let model = &display["8p0t"];
+        let receptor = json(include_str!("../data/abl.json"));
+        assert_eq!(model["sha256"], tv["sha256"]);
+        assert_eq!(tv["sha256"], cp["sha256"]);
+        assert_eq!(tv["sha256"], cf["source"]["sha256"]);
+        let structures = [
+            Arc::new(Protein::read(&model["rows"], &model["ranges"])),
+            Arc::new(Protein::read(&receptor["rows"], &display["1iep"]["ranges"])),
+        ];
+        Self {
+            tv,
+            cp,
+            cf,
+            abl,
+            bbb,
+            sar,
+            structures,
+        }
+    }
+    pub fn site(&self, chain: &str) -> &J {
+        list(&self.tv["sites"])
+            .iter()
+            .find(|s| s["chain"] == chain)
+            .unwrap()
+    }
+    pub fn atom_id(&self, name: &str) -> usize {
+        list(&self.tv["names"])
+            .iter()
+            .position(|a| a == name)
+            .unwrap()
+    }
+    pub fn reference(&self, chain: &str) -> Molecule {
+        let mut m = Molecule::from(&self.tv, &self.site(chain)["xyz"]);
+        m.highlights = vec![
+            [self.atom_id("C45"), self.atom_id("O47")],
+            [self.atom_id("C54"), self.atom_id("N53")],
+        ];
+        m
+    }
+    pub fn cf_pose(&self, i: usize) -> Molecule {
+        let mut m = Molecule::pose(&self.cf, i);
+        let site = self.site("L");
+        for (name, k) in [("O47", "ketone"), ("N53", "beta")] {
+            let p = vec3(&site["xyz"][self.atom_id(name)]);
+            m.guides
+                .push((p, m.xyz[self.cf["warhead"][k].as_u64().unwrap() as usize]));
+        }
+        m
+    }
+}
+#[derive(Default, Clone)]
+pub struct Molecule {
+    pub name: String,
+    pub symbols: Vec<String>,
+    pub xyz: Vec<V>,
+    pub bonds: Vec<[usize; 2]>,
+    pub guides: Vec<(V, V)>,
+    pub highlights: Vec<[usize; 2]>,
+    pub stretch: Vec<f32>,
+}
+fn bonds(obj: &J) -> Vec<[usize; 2]> {
+    list(&obj["bonds"])
+        .iter()
+        .map(|p| {
+            [
+                p[0].as_u64().unwrap() as usize,
+                p[1].as_u64().unwrap() as usize,
+            ]
+        })
+        .collect()
+}
+impl Molecule {
+    pub fn from(obj: &J, xyz: &J) -> Self {
+        Self {
+            xyz: list(xyz).iter().map(vec3).collect(),
+            symbols: list(&obj["atoms"])
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect(),
+            bonds: bonds(obj),
+            ..Default::default()
+        }
+    }
+    pub fn pose(obj: &J, i: usize) -> Self {
+        let atoms = list(&obj["poses"][i]["atoms"]);
+        Self {
+            xyz: atoms.iter().map(|a| vec3(&a[1])).collect(),
+            symbols: atoms
+                .iter()
+                .map(|a| a[0].as_str().unwrap().into())
+                .collect(),
+            bonds: bonds(obj),
+            ..Default::default()
+        }
+    }
+    pub fn bounds(&self) -> (V, f32) {
+        let c = self.xyz.iter().sum::<V>() / self.xyz.len() as f32;
+        (
+            c,
+            self.xyz.iter().map(|p| c.distance(*p)).fold(0., f32::max) + 1.,
+        )
+    }
+    pub fn stretch_penalties(&self, params: &J) -> Vec<f32> {
+        self.bonds
+            .iter()
+            .zip(list(params))
+            .map(|(&[a, b], p)| {
+                let delta = self.xyz[a].distance(self.xyz[b]) - p[3].as_f64().unwrap() as f32;
+                0.5 * 143.9325
+                    * p[2].as_f64().unwrap() as f32
+                    * delta
+                    * delta
+                    * (1. - 2. * delta + 7. * delta * delta / 3.)
+            })
+            .collect()
+    }
+    pub fn draw(&self, m: &mut Mesh, overlay: bool, show_guides: bool) {
+        let colors = self
+            .symbols
+            .iter()
+            .map(|s| if overlay { TEAL } else { element(s, GOLD) })
+            .collect::<Vec<_>>();
+        m.ligand(
+            &self.xyz,
+            &colors,
+            &self.bonds,
+            if overlay { 0.105 } else { 0.17 },
+        );
+        for (&[a, b], &penalty) in self.bonds.iter().zip(&self.stretch) {
+            let t = (penalty / 3.).clamp(0., 1.);
+            let c = if t < 0.5 {
+                TEAL.lerp(VIOLET, 2. * t)
+            } else {
+                VIOLET.lerp(V::new(1., 0.24, 0.12), t * 2. - 1.)
+            };
+            m.cylinder(self.xyz[a], self.xyz[b], 0.188, c);
+        }
+        if show_guides {
+            for &(a, b) in &self.guides {
+                m.sphere(a, 0.32, TEAL);
+                m.dash(a, b)
+            }
+            for &[a, b] in &self.highlights {
+                m.cylinder(self.xyz[a], self.xyz[b], 0.22, VIOLET);
+                m.sphere(self.xyz[b], 0.29, TEAL)
+            }
+        }
+    }
+}
+pub fn read_mols(raw: &str) -> Result<Vec<Molecule>, String> {
+    let mut records = vec![];
+    for block in raw
+        .split_terminator("$$$$")
+        .filter(|r| !r.trim().is_empty())
+    {
+        let mut lines = block.trim_start_matches(['\r', '\n']).lines();
+        let name = lines.next().ok_or("Missing name")?.to_string();
+        let counts = lines.nth(2).ok_or("Missing counts")?;
+        if !counts.contains("V2000") {
+            return Err("Use V2000 MOL/SDF for coordinate previews.".into());
+        }
+        let index = |line: &str, i| {
+            line.get(i..i + 3)
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .ok_or("Invalid counts or bond")
+        };
+        let (n, b) = (index(counts, 0)?, index(counts, 3)?);
+        if n == 0 || n > 999 || b > 999 {
+            return Err("Invalid V2000 counts".into());
+        }
+        let mut mol = Molecule {
+            name,
+            ..Default::default()
+        };
+        for _ in 0..n {
+            let l = lines.next().ok_or("Missing atom")?;
+            let num = |i| {
+                l.get(i..i + 10)
+                    .and_then(|t| t.trim().parse::<f32>().ok())
+                    .filter(|x| x.is_finite() && x.abs() < 100000.)
+                    .ok_or("Invalid coordinate")
+            };
+            mol.xyz.push(V::new(num(0)?, num(10)?, num(20)?));
+            mol.symbols
+                .push(l.get(31..34).ok_or("Missing element")?.trim().to_string());
+        }
+        for _ in 0..b {
+            let l = lines.next().ok_or("Missing bond")?;
+            let (a, b) = (index(l, 0)?, index(l, 3)?);
+            if a == 0 || b == 0 || a > n || b > n || a == b {
+                return Err("Invalid bond endpoints".into());
+            }
+            mol.bonds.push([a - 1, b - 1]);
+        }
+        if !lines.any(|s| s.trim() == "M  END") {
+            return Err("Missing M  END".into());
+        }
+        records.push(mol);
+    }
+    if records.is_empty() {
+        return Err("No structures".into());
+    }
+    Ok(records)
+}
+#[test]
+fn public_inputs() {
+    let d = Data::new();
+    assert_eq!(d.structures[0].atoms.len(), 47550);
+    assert_eq!(d.structures[1].atoms.len(), 2229);
+    let p = d.cf_pose(0);
+    assert_eq!(p.xyz.len(), 52);
+    assert!((p.guides[0].0.distance(p.guides[0].1) - 11.963).abs() < 0.001);
+    assert_eq!(d.reference("L").xyz.len(), 57);
+    assert_eq!(
+        read_mols(include_str!("../../examples/pair.sdf"))
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(read_mols(include_str!("../../examples/invalid.mol")).is_err());
+}
+#[test]
+fn all_saved_poses_draw_with_valid_indices() {
+    let d = Data::new();
+    let check = |m: Molecule| {
+        let mut mesh = Mesh::default();
+        m.draw(&mut mesh, false, true);
+        assert!(!mesh.idx.is_empty() && mesh.idx.iter().all(|&i| (i as usize) < mesh.v.len()));
+    };
+    for c in ["L", "Z", "I", "W"] {
+        check(d.reference(c))
+    }
+    for i in 0..5 {
+        check(d.cf_pose(i))
+    }
+    for variant in d.cp["variants"].as_object().unwrap().values() {
+        for p in list(&variant["runs"]) {
+            check(Molecule::from(variant, &p["xyz"]))
+        }
+    }
+    let v = &d.abl["results"];
+    for run in list(&v["runs"]) {
+        for pose in list(&run["poses"]) {
+            let mut m = Molecule::from(v, &pose["xyz"]);
+            m.stretch = m.stretch_penalties(&v["bonds"]);
+            assert!(m.stretch.iter().all(|&x| x.is_finite() && x >= 0.));
+            check(m)
+        }
+    }
+}

@@ -1,0 +1,1043 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod compute;
+mod data;
+mod jobs;
+mod lab;
+mod mesh;
+mod render;
+mod view;
+
+use data::{read_mols, Data, Molecule};
+use eframe::{
+    egui::{self, Color32, RichText, Ui},
+    egui_wgpu,
+};
+use jobs::{export, pick, report, save, Jobs};
+use mesh::{list, vec3, Protein};
+use serde_json::Value as J;
+use std::sync::Arc;
+use view::View;
+
+const VALIDATION: &str = include_str!("../../docs/validation-summary.md");
+const SYSTEMS: [&str; 5] = [
+    "CP-17 · Tv20S · 8P0T",
+    "Carfilzomib · Tv20S · 8P0T",
+    "Imatinib · ABL · 1IEP",
+    "CP-17 · Experimental",
+    "Custom study",
+];
+const EDITS: [&str; 5] = ["parent", "minusC", "plusC", "plusO", "plusF"];
+const TABS: [&str; 8] = [
+    "Docking",
+    "Workspace",
+    "Properties",
+    "Stoichiometry",
+    "SAR",
+    "BBB",
+    "Validation",
+    "Compute",
+];
+const SAMPLE: &str = include_str!("../../chemflow/web/Aster-01.mol");
+const BLUE: Color32 = Color32::from_rgb(0, 103, 206);
+const CANVAS: Color32 = Color32::from_rgb(245, 245, 247);
+const INK: Color32 = Color32::from_rgb(29, 29, 31);
+const MUTED: Color32 = Color32::from_rgb(80, 83, 90);
+fn install_fonts(ctx: &egui::Context) -> bool {
+    let Some(root) = std::env::var_os("SystemRoot") else {
+        return false;
+    };
+    let dir = std::path::PathBuf::from(root).join("Fonts");
+    let (Ok(text), Ok(display)) = (
+        std::fs::read(dir.join("segoeui.ttf")),
+        std::fs::read(dir.join("seguisb.ttf")),
+    ) else {
+        return false;
+    };
+    let mut fonts = egui::FontDefinitions::default();
+    for (family, name, bytes) in [
+        (egui::FontFamily::Proportional, "text", text),
+        (egui::FontFamily::Name("display".into()), "display", display),
+    ] {
+        fonts
+            .font_data
+            .insert(name.into(), egui::FontData::from_owned(bytes).into());
+        let mut fallback = fonts.families[&egui::FontFamily::Proportional].clone();
+        fallback.insert(0, name.to_string());
+        fonts.families.insert(family, fallback);
+    }
+    ctx.set_fonts(fonts);
+    true
+}
+fn title(ui: &mut Ui, t: &str) {
+    ui.add_space(8.);
+    ui.label(RichText::new(t).strong().size(23.));
+    ui.add_space(4.);
+}
+fn small(ui: &mut Ui, s: &str) {
+    ui.label(
+        RichText::new(s)
+            .size(13.)
+            .color(Color32::from_rgb(82, 93, 113)),
+    );
+}
+fn num(v: &J) -> f64 {
+    v.as_f64().unwrap_or_default()
+}
+fn group() -> egui::Frame {
+    egui::Frame::new()
+        .fill(Color32::WHITE)
+        .inner_margin(18)
+        .corner_radius(14)
+}
+
+struct App {
+    display_font: bool,
+    guide: bool,
+    draft: usize,
+    compare_parent: bool,
+    d: Data,
+    v: View,
+    tab: usize,
+    system: usize,
+    pose: usize,
+    trial: usize,
+    edit: usize,
+    site: usize,
+    jobs: Jobs,
+    source: String,
+    file: String,
+    records: Vec<Molecule>,
+    record: usize,
+    sheet: lab::Sheet,
+    custom: Option<Arc<Protein>>,
+    adapter: String,
+    compute: String,
+    verify: Option<std::sync::mpsc::Receiver<String>>,
+    show_field: bool,
+    iso: bool,
+    cutoff: f32,
+    stretch: bool,
+    grid_image: Option<(usize, usize, egui::TextureHandle)>,
+    selected: Option<usize>,
+}
+impl App {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let state = cc.wgpu_render_state.as_ref().expect("wgpu is required");
+        let gpu = state.adapter.get_info();
+        let adapter = format!("{:?}  ·  {}", gpu.backend, gpu.name);
+        cc.egui_ctx.set_theme(egui::Theme::Light);
+        cc.egui_ctx.all_styles_mut(|s| {
+            s.visuals = egui::Visuals::light();
+            s.spacing.item_spacing = egui::vec2(8., 9.);
+            s.spacing.button_padding = egui::vec2(9., 6.);
+            s.spacing.interact_size.y = 29.;
+            s.visuals.panel_fill = CANVAS;
+            s.visuals.extreme_bg_color = CANVAS;
+            s.visuals.faint_bg_color = Color32::from_rgb(249, 249, 251);
+            s.visuals.hyperlink_color = BLUE;
+            s.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(6);
+            s.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+            s.visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
+            s.visuals.override_text_color = Some(Color32::from_rgb(30, 34, 42));
+            s.visuals.selection.bg_fill = Color32::from_rgb(217, 233, 253);
+            s.visuals.selection.stroke = egui::Stroke::new(1_f32, BLUE);
+            s.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+            s.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
+            s.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(240, 243, 247);
+            s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(224, 235, 251);
+            for t in [egui::TextStyle::Body, egui::TextStyle::Button] {
+                s.text_styles.get_mut(&t).unwrap().size = 14.;
+            }
+        });
+        Self {
+            d: Data::new(),
+            display_font: install_fonts(&cc.egui_ctx),
+            guide: false,
+            draft: 0,
+            compare_parent: false,
+            v: View::new(render::Renderer::new(state)),
+            tab: 0,
+            system: 0,
+            pose: 0,
+            trial: 0,
+            edit: 0,
+            site: 0,
+            jobs: Jobs {
+                center: [134.782, 167.762, 171.667],
+                size: 24.,
+                slice: 27,
+                ..Default::default()
+            },
+            source: SAMPLE.into(),
+            file: "Aster-01.mol".into(),
+            records: read_mols(SAMPLE).unwrap(),
+            record: 0,
+            sheet: lab::Sheet::default(),
+            custom: None,
+            adapter,
+            compute: "Ready for a synthetic check".into(),
+            verify: None,
+            show_field: false,
+            iso: false,
+            cutoff: -0.5,
+            stretch: false,
+            grid_image: None,
+            selected: None,
+        }
+    }
+    fn load(&mut self, name: String, text: String) {
+        match read_mols(&text) {
+            Ok(records) => {
+                self.records = records;
+                self.record = 0;
+                self.selected = None;
+                self.file = name;
+                self.source = text;
+                self.jobs.props = J::Null;
+                self.jobs.report = J::Null;
+                self.jobs.status.clear();
+                self.v.revision += 1;
+                self.v.reset();
+            }
+            Err(e) => self.jobs.status = e,
+        }
+    }
+    fn files(&mut self, ui: &mut Ui) {
+        ui.add_enabled_ui(!self.jobs.busy(), |ui| {
+            if ui.button("Open MOL / SDF").clicked() {
+                match pick(&["mol", "sdf"], 8388608) {
+                    Ok(Some((n, s))) => self.load(n, s),
+                    Err(e) => self.jobs.status = e,
+                    _ => (),
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Aster-01").clicked() {
+                    self.load("Aster-01.mol".into(), SAMPLE.into())
+                }
+                if ui.button("Benzoic acid").clicked() {
+                    self.load(
+                        "Benzoic-acid.mol".into(),
+                        include_str!("../../chemflow/web/Benzoic-acid.mol").into(),
+                    )
+                }
+            });
+            ui.label(&self.file);
+            if self.records.len() > 1 {
+                let old = self.record;
+                egui::ComboBox::from_label("Record")
+                    .selected_text((self.record + 1).to_string())
+                    .show_ui(ui, |ui| {
+                        for (i, m) in self.records.iter().enumerate() {
+                            ui.selectable_value(
+                                &mut self.record,
+                                i,
+                                format!("{}   {}", i + 1, m.name),
+                            );
+                        }
+                    });
+                if self.record != old {
+                    self.selected = None;
+                    self.v.reset()
+                }
+            }
+        });
+    }
+    fn workspace(&mut self, ui: &mut Ui) {
+        title(ui, "Structure");
+        self.files(ui);
+        let m = &self.records[self.record];
+        ui.label(format!(
+            "{} atoms   ·   {} bonds",
+            m.xyz.len(),
+            m.bonds.len()
+        ));
+        small(
+            ui,
+            "Coordinate preview. No stereochemistry, valence or unit validation.",
+        );
+        ui.add_enabled_ui(!self.jobs.busy(), |ui| {
+            if ui.button("Inspect file").clicked() {
+                self.jobs.file("report", &self.file, &self.source)
+            }
+            if ui.button("Save inspection ZIP").clicked() {
+                self.jobs.file("bundle", &self.file, &self.source)
+            }
+        });
+        if !self.jobs.report.is_null() {
+            ui.collapsing("Layout report", |ui| report(ui, &self.jobs.report));
+        }
+        ui.collapsing("Source", |ui| {
+            ui.monospace(&self.source);
+        });
+        ui.strong("Atom coordinates");
+        egui::Grid::new("coords").striped(true).show(ui, |ui| {
+            for s in ["Atom", "X", "Y", "Z"] {
+                ui.strong(s);
+            }
+            ui.end_row();
+            for (i, p) in m.xyz.iter().enumerate() {
+                if ui
+                    .selectable_label(
+                        self.selected == Some(i),
+                        format!("{} {}", i + 1, m.symbols[i]),
+                    )
+                    .clicked()
+                {
+                    self.selected = if self.selected == Some(i) {
+                        None
+                    } else {
+                        Some(i)
+                    }
+                }
+                for x in p.to_array() {
+                    ui.monospace(format!("{x:.2}"));
+                }
+                ui.end_row();
+            }
+        });
+    }
+    fn header(&mut self, ctx: &egui::Context) {
+        let margin = ((ctx.screen_rect().width() * 0.04).clamp(20., 64.)) as i8;
+        egui::TopBottomPanel::top("navigation")
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::WHITE)
+                    .inner_margin(egui::Margin::symmetric(margin, 6)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 20.;
+                    let old = self.tab;
+                    for k in [1, 2, 3, 0, 4, 5, 6] {
+                        let active = self.tab == k;
+                        let response = ui.add(
+                            egui::Button::new(RichText::new(TABS[k]).size(13.).color(if active {
+                                INK
+                            } else {
+                                MUTED
+                            }))
+                            .frame(false),
+                        );
+                        if response.clicked() {
+                            self.tab = k
+                        }
+                        if active {
+                            let y = ui.max_rect().top() + 35.;
+                            ui.painter().hline(
+                                response.rect.x_range(),
+                                y,
+                                egui::Stroke::new(1_f32, INK),
+                            );
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(egui::Button::new(RichText::new("Guide").size(13.)).frame(false))
+                            .clicked()
+                        {
+                            self.guide = true
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Compute").size(13.).color(if self.tab == 7 {
+                                        BLUE
+                                    } else {
+                                        MUTED
+                                    }),
+                                )
+                                .frame(false),
+                            )
+                            .clicked()
+                        {
+                            self.tab = 7
+                        }
+                    });
+                    if self.tab != old {
+                        self.jobs.confirmed = false;
+                        if !self.jobs.busy() {
+                            self.jobs.status.clear()
+                        }
+                        self.v.reset();
+                        self.selected = None;
+                    }
+                });
+            });
+        if self.tab != 0 {
+            return;
+        }
+        egui::TopBottomPanel::top("study-heading")
+            .frame(egui::Frame::new().fill(CANVAS).inner_margin(egui::Margin{left:margin,right:margin,top:12,bottom:9}))
+            .show(ctx,|ui|{
+                let old=self.system;
+                ui.spacing_mut().item_spacing.y=2.;
+                ui.horizontal(|ui|{
+                    ui.scope(|ui|{
+                        ui.visuals_mut().override_text_color=Some(BLUE);
+                        ui.visuals_mut().widgets.inactive.weak_bg_fill=CANVAS;
+                        ui.spacing_mut().button_padding.x=0.;
+                        egui::ComboBox::from_id_salt("system").width(205.).selected_text(RichText::new(SYSTEMS[self.system]).color(BLUE).size(14.)).show_ui(ui,|ui|{
+                            for (k,n) in SYSTEMS.iter().enumerate(){ui.selectable_value(&mut self.system,k,*n);}
+                        });
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                        if self.system!=4||self.custom.is_some(){
+                            if ui.add(egui::Button::new(RichText::new("Export results").size(14.).color(BLUE)).frame(false)).clicked(){
+                                let data=match self.system{0=>&self.d.cp,1=>&self.d.cf,2=>&self.d.abl,3=>&self.d.tv,_=>&self.jobs.custom};
+                                self.jobs.status=save("study.json",&serde_json::to_vec_pretty(data).unwrap())
+                            }
+                        }
+                        if self.system!=4 && ui.add(egui::Button::new(RichText::new("New study").size(14.).color(BLUE)).fill(Color32::WHITE)).clicked(){self.system=4}
+                    });
+                });
+                if old!=self.system{
+                    self.pose=0;self.trial=0;self.v.reset();self.v.overlay=false;
+                    self.show_field=false; self.jobs.confirmed=false;
+                    if !self.jobs.busy(){self.jobs.status.clear()}
+                }
+                let (heading,meta)=match self.system{
+                    0=>("CP-17 in the Tv20S proteasome","Trichomonas vaginalis   ·   8P0T   ·   Cryo-EM 2.65 Å   ·   Exploratory redocking"),
+                    1=>("Carfilzomib in the Tv20S proteasome","Trichomonas vaginalis   ·   β5   ·   8P0T   ·   Exploratory noncovalent docking"),
+                    2=>("Imatinib in the ABL kinase pocket","PDB 1IEP   ·   Chain A   ·   AutoDock Vina redocking"),
+                    3=>("CP-17 in the Tv20S proteasome","Trichomonas vaginalis   ·   8P0T   ·   Deposited covalent adduct"),
+                    _=>("New study","Public or synthetic inputs   ·   Session results stay separate from benchmarks")
+                };
+                let mut label=RichText::new(heading).size(31.).color(INK);
+                if self.display_font{label=label.family(egui::FontFamily::Name("display".into()));}
+                ui.label(label);small(ui,meta);
+            });
+    }
+    fn dock_controls(&mut self, ui: &mut Ui) {
+        if self.system == 4 {
+            self.jobs.form(ui, "dock");
+            if self.custom.is_some() {
+                let r = &self.jobs.custom;
+                if r["action"] == "dock" {
+                    pose_rows(ui, list(&r["poses"]), &mut self.pose, None);
+                }
+                small(
+                    ui,
+                    "Last completed custom study. Export before running another.",
+                );
+            }
+            return;
+        }
+        let mut reference = None;
+        match self.system {
+            0 => {
+                ui.heading("Pose comparison");
+                small(ui, "β5   ·   Chain L   ·   Top pose per search");
+                let v = &self.d.cp["variants"][EDITS[self.edit]];
+                ui.label(v["formula"].as_str().unwrap());
+                pose_rows(ui, list(&v["runs"]), &mut self.pose, Some("RMSD"));
+                ui.checkbox(&mut self.v.overlay, "Show comparison");
+                ui.horizontal(|ui| {
+                    ui.label("Compare with");
+                    egui::ComboBox::from_id_salt("comparison")
+                        .selected_text(if self.compare_parent {
+                            "Original CP-17"
+                        } else {
+                            "8P0T · bound"
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.compare_parent, false, "8P0T · bound");
+                            ui.selectable_value(&mut self.compare_parent, true, "Original CP-17");
+                        });
+                });
+                ui.collapsing("Edit molecule", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, text) in ["Parent", "− C", "+ C", "+ O", "+ F"].iter().enumerate()
+                        {
+                            ui.selectable_value(&mut self.draft, i, *text);
+                        }
+                    });
+                    ui.label(
+                        self.d.cp["variants"][EDITS[self.draft]]["formula"]
+                            .as_str()
+                            .unwrap(),
+                    );
+                    small(
+                        ui,
+                        "Preview a terminal edit. Accept loads its three saved searches.",
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Restore CP-17").clicked() {
+                            self.draft = 0;
+                            self.edit = 0;
+                            self.pose = 0
+                        }
+                        if ui
+                            .add_enabled(self.draft != self.edit, egui::Button::new("Accept edit"))
+                            .clicked()
+                        {
+                            self.edit = self.draft;
+                            self.pose = 0
+                        }
+                    });
+                });
+                small(ui,"The parent failed pose recovery. The modified receptor omits catalytic Thr1. Scores cannot establish potency.");
+            }
+            1 => {
+                ui.heading("Pose geometry");
+                small(ui, "8P0T   /   Tv20S β5   /   Chain L");
+                let cf = &self.d.cf;
+                pose_rows(ui, list(&cf["poses"]), &mut self.pose, None);
+                ui.strong("Covalent geometry");
+                let mol = self.d.cf_pose(self.pose);
+                for ((a, b), label) in mol
+                    .guides
+                    .iter()
+                    .zip(["Ketone C to O47", "Epoxide Cβ to N53"])
+                {
+                    let dist = a.distance(*b);
+                    ui.label(format!("{label}    {dist:.2} Å"));
+                    if dist < 1. {
+                        ui.colored_label(Color32::DARK_RED, "Severe overlap with the reference");
+                    }
+                }
+                ui.checkbox(&mut self.v.guides, "Show distance guides");
+                ui.checkbox(&mut self.v.overlay, "Overlay CP-17 adduct");
+                small(ui,"Dashes measure distances to reacted Thr1 positions from CP-17. No covalent product was predicted.");
+            }
+            2 => {
+                ui.heading("Search results");
+                small(ui, "ABL kinase   /   1IEP   /   Chain A");
+                let abl = &self.d.abl["results"];
+                let runs = list(&abl["runs"]);
+                ui.horizontal_wrapped(|ui| {
+                    for (i, _) in runs.iter().enumerate() {
+                        if ui
+                            .selectable_value(&mut self.trial, i, format!("Run {}", i + 1))
+                            .changed()
+                        {
+                            self.pose = 0
+                        }
+                    }
+                });
+                let poses = list(&runs[self.trial]["poses"]);
+                pose_rows(ui, poses, &mut self.pose, Some("RMSD"));
+                ui.label(format!(
+                    "Contact recall   {:.1}%",
+                    num(&poses[self.pose]["recall"]) * 100.
+                ));
+                ui.checkbox(&mut self.v.overlay, "Overlay crystal ligand");
+                ui.checkbox(&mut self.stretch, "MMFF94 bond stretch");
+                if self.stretch {
+                    small(ui,"Stretch penalty · teal 0, violet 1.5, red ≥3 kcal/mol. No binding free energy.");
+                }
+                ui.checkbox(&mut self.show_field, "Vina probe field");
+                if self.show_field {
+                    ui.checkbox(&mut self.iso, "3D isosurface");
+                    ui.horizontal_wrapped(|ui|{for (k,s) in jobs::PROBES.iter().enumerate(){
+            if ui.add_enabled(!self.jobs.busy(),egui::Button::new(*s)).clicked(){
+               self.jobs.probe=k;self.jobs.grid.clear();self.grid_image=None;
+               self.jobs.submit(serde_json::json!({"action":"grid","run":self.d.abl["run"],"probe":s}));
+            }
+          }});
+                    if self.iso {
+                        ui.add(
+                            egui::Slider::new(&mut self.cutoff, -1.2..=-0.05)
+                                .step_by(0.01)
+                                .text("kcal/mol"),
+                        );
+                        small(
+                            ui,
+                            "Teal encloses favorable probe samples. The ligand stays in front.",
+                        );
+                    } else {
+                        ui.add(egui::Slider::new(&mut self.jobs.slice, 0..=54).text("X slice"));
+                    }
+                }
+                self.jobs.pilot(ui, "docking");
+            }
+            _ => {
+                ui.heading("Deposited adduct");
+                ui.horizontal_wrapped(|ui| {
+                    for (i, s) in ["L · β5", "Z · β5", "I · β2", "W · β2"].iter().enumerate()
+                    {
+                        if ui.selectable_value(&mut self.site, i, *s).changed() {
+                            self.v.reset()
+                        }
+                    }
+                });
+                let r = self.d.reference(["L", "Z", "I", "W"][self.site]);
+                small(ui, "8P0T   /   X5C   /   2.65 Å cryo-EM model");
+                for (&[i, j], label) in r.highlights.iter().zip(["C45 – O47", "C54 – N53"]) {
+                    ui.label(format!("{label}    {:.2} Å", r.xyz[i].distance(r.xyz[j])));
+                }
+                ui.checkbox(&mut self.v.guides, "Highlight covalent bonds");
+                small(ui,"Solid violet bonds follow the deposited six-membered ring. This is a structural reference.");
+            }
+        };
+        ui.add_space(4.);
+        if self.system != 2 {
+            let s = self.d.site(if self.system == 3 {
+                ["L", "Z", "I", "W"][self.site]
+            } else {
+                "L"
+            });
+            reference = Some(s);
+        }
+        if let Some(s) = reference {
+            if self.system == 0 || self.system == 1 || self.system == 3 {
+                let m = match self.system {
+                    0 => {
+                        let v = &self.d.cp["variants"][EDITS[self.edit]];
+                        Molecule::from(v, &v["runs"][self.pose]["xyz"])
+                    }
+                    1 => self.d.cf_pose(self.pose),
+                    _ => self.d.reference(s["chain"].as_str().unwrap()),
+                };
+                ui.collapsing("Nearby residues · heavy atoms",|ui|{
+           let mut contacts=vec![];
+           let residues=if self.system==3{&s["residues"]}else{&self.d.cp["residues"]};
+           for r in list(residues){
+              let mut dist=f32::INFINITY;
+              for a in r["atoms"].as_object().unwrap().values(){let p=vec3(a);for b in &m.xyz{dist=dist.min(p.distance(*b))}}
+              if dist<=4.{contacts.push((dist,format!("{}   {} {}",r["chain"].as_str().unwrap(),r["code"].as_str().unwrap(),r["author"])))}
+           }
+           contacts.sort_by(|a,b|a.0.total_cmp(&b.0));
+           for (dist,name) in contacts{ui.label(format!("{name}    {dist:.2} Å"));}
+           small(ui,"Within 4 Å in the saved pocket subset. Proximity alone does not identify a bond.");
+        });
+            }
+        }
+        ui.add(egui::Slider::new(&mut self.v.camera.clip, -12.0..=18.0).text("Cutaway"));
+        ui.add(egui::Slider::new(&mut self.v.camera.strength, 0.1..=1.0).text("Contrast"));
+    }
+    fn scene(&mut self, ui: &mut Ui) {
+        if self.tab == 1 {
+            let mut m = self.records[self.record].clone();
+            let (c, r) = m.bounds();
+            if let Some(i) = self.selected {
+                m.guides.push((m.xyz[i], m.xyz[i]))
+            }
+            self.v.render(
+                ui,
+                10,
+                None,
+                c,
+                r,
+                None,
+                format!("{}{:?}", self.record, self.selected),
+                &m,
+                None,
+            );
+            return;
+        }
+        if self.system == 2 && self.show_field && !self.iso {
+            if self.jobs.grid.len() != 55 * 55 * 55 {
+                ui.label("Select a probe to load its verified local map.");
+                return;
+            }
+            let x = self.jobs.slice;
+            if self
+                .grid_image
+                .as_ref()
+                .is_none_or(|a| a.0 != x || a.1 != self.jobs.probe)
+            {
+                let mut rgb = Vec::new();
+                let stops = [
+                    (-1.2, [14., 155., 154.]),
+                    (-0.2, [74., 116., 199.]),
+                    (0., [240., 244., 250.]),
+                    (2., [245., 166., 117.]),
+                    (15., [174., 44., 78.]),
+                ];
+                for z in (0..55).rev() {
+                    for y in 0..55 {
+                        let v = self.jobs.grid[x + 55 * (y + 55 * z)].clamp(-1.2, 15.);
+                        let pair = stops.windows(2).find(|p| v <= p[1].0).unwrap();
+                        let t = (v - pair[0].0) / (pair[1].0 - pair[0].0);
+                        for k in 0..3 {
+                            rgb.push((pair[0].1[k] * (1. - t) + pair[1].1[k] * t) as u8)
+                        }
+                    }
+                }
+                let im = egui::ColorImage::from_rgb([55, 55], &rgb);
+                self.grid_image = Some((
+                    x,
+                    self.jobs.probe,
+                    ui.ctx()
+                        .load_texture("map", im, egui::TextureOptions::LINEAR),
+                ));
+            }
+            title(ui, "Vina probe field");
+            ui.label(format!("{}    YZ slice at X = {:.3} Å    ·    Teal −1.2   /   White 0   /   Red ≥15 kcal/mol",jobs::PROBES[self.jobs.probe],num(&self.d.abl["results"]["grid_center"][0])+(x as f64-27.)*0.375));
+            let size = ui.available_size().min_elem().max(1.);
+            ui.image((
+                self.grid_image.as_ref().unwrap().2.id(),
+                egui::Vec2::splat(size),
+            ));
+            return;
+        }
+        let mut model = self.d.structures[usize::from(self.system == 2)].clone();
+        let mut center = vec3(&self.d.cp["box"]["center"]);
+        let mut overlay = None;
+        let mut focus = None;
+        let mut radius = 12.5;
+        let m = match self.system {
+            0 | 1 | 3 => {
+                let chain = if self.system == 3 {
+                    ["L", "Z", "I", "W"][self.site]
+                } else {
+                    "L"
+                };
+                let r = self.d.reference(chain);
+                focus = Some((r.xyz[self.d.atom_id("N53")] + r.xyz[self.d.atom_id("O47")]) * 0.5);
+                if self.system == 3 {
+                    center = r.bounds().0;
+                    r
+                } else {
+                    overlay = Some(if self.system == 0 && self.compare_parent {
+                        let v = &self.d.cp["variants"][EDITS[self.edit]];
+                        let parent = &self.d.cp["variants"]["parent"];
+                        let matched = list(&parent["runs"])
+                            .iter()
+                            .find(|p| p["seed"] == v["runs"][self.pose]["seed"])
+                            .unwrap();
+                        Molecule::from(parent, &matched["xyz"])
+                    } else {
+                        r
+                    });
+                    if self.system == 1 {
+                        self.d.cf_pose(self.pose)
+                    } else {
+                        let v = &self.d.cp["variants"][EDITS[self.edit]];
+                        Molecule::from(v, &v["runs"][self.pose]["xyz"])
+                    }
+                }
+            }
+            2 => {
+                let v = &self.d.abl["results"];
+                center = vec3(&v["grid_center"]);
+                overlay = Some(Molecule::from(v, &v["reference"]));
+                self.v.field(
+                    if self.show_field && self.iso {
+                        &self.jobs.grid
+                    } else {
+                        &[]
+                    },
+                    self.jobs.probe,
+                    center,
+                    self.cutoff,
+                );
+                let mut ligand =
+                    Molecule::from(v, &v["runs"][self.trial]["poses"][self.pose]["xyz"]);
+                if self.stretch {
+                    ligand.stretch = ligand.stretch_penalties(&v["bonds"])
+                }
+                ligand
+            }
+            _ => {
+                let Some(p) = &self.custom else {
+                    title(ui, "New study");
+                    ui.label("Select a public receptor or import a fitted PDB or mmCIF model. Preview the protein here before docking.");
+                    ui.label("Docking needs a reviewed rigid PDBQT in the same coordinate frame.");
+                    return;
+                };
+                model = p.clone();
+                if self.jobs.custom["action"] == "structure" {
+                    center = model.center;
+                    Molecule::default()
+                } else {
+                    center = vec3(&self.jobs.custom["center"]);
+                    radius = num(&self.jobs.custom["size"]) as f32 * 0.7;
+                    Molecule::pose(&self.jobs.custom, self.pose)
+                }
+            }
+        };
+        self.v.toolbar(ui, focus.is_some());
+        let stamp = format!(
+            "{}/{}/{}/{}/{}",
+            self.pose,
+            self.edit,
+            self.site,
+            self.trial,
+            (self.stretch as u8) + 2 * (self.compare_parent as u8)
+        );
+        self.v.render(
+            ui,
+            self.system,
+            Some(model),
+            center,
+            radius,
+            focus,
+            stamp,
+            &m,
+            overlay.as_ref(),
+        );
+    }
+    fn properties(&mut self, ui: &mut Ui) {
+        title(ui, "Molecular properties");
+        self.files(ui);
+        if ui
+            .add_enabled(!self.jobs.busy(), egui::Button::new("Calculate properties"))
+            .clicked()
+        {
+            self.jobs.file("properties", &self.file, &self.source)
+        }
+        let obj = &self.jobs.props;
+        if obj.is_null() {
+            small(ui,"The optional RDKit worker provides molecular descriptors and offline reference matches.");
+            return;
+        }
+        let rec = &obj["records"][self.record];
+        ui.label(rec["status"].as_str().unwrap_or_default());
+        if let Some(values) = rec["values"].as_object() {
+            egui::Grid::new("props")
+                .striped(true)
+                .spacing([22., 10.])
+                .show(ui, |ui| {
+                    for (name, val) in values {
+                        ui.label(name.replace('_', " "));
+                        ui.monospace(val.to_string().trim_matches('"'));
+                        ui.end_row();
+                    }
+                });
+        }
+        if let Some(key) = rec["lab_key"].as_str() {
+            let lab = &obj["lab_references"][key];
+            ui.heading("Laboratory observations");
+            for b in list(&lab["boiling"]) {
+                ui.label(format!(
+                    "Boiling point    {} °C    ·   pressure unspecified",
+                    b["temperature_C"]
+                ));
+            }
+            for s in list(&lab["solubility"]) {
+                ui.label(format!(
+                    "{}    {:.1} °C    ·   {} mole fraction",
+                    s["solvent"].as_str().unwrap_or("?"),
+                    num(&s["temperature_K"]) - 273.15,
+                    s["mole_fraction"]
+                ));
+            }
+        } else {
+            small(ui, "No eligible laboratory reference match.")
+        }
+        export(ui, obj, "properties.json", &mut self.jobs.status);
+        ui.collapsing("Methods and full record", |ui| report(ui, obj));
+    }
+    fn compute(&mut self, ui: &mut Ui) {
+        title(ui, "Rendering and compute");
+        ui.label(&self.adapter);
+        ui.label(&self.v.status);
+        small(ui,"Indexed geometry stays on the GPU. Rotation and zoom update the camera uniform. The surface uses a smoothed atom-density envelope, not a solvent-excluded or electrostatic map.");
+        ui.add_space(14.);
+        ui.heading("CUDA controls");
+        ui.label("Check a synthetic density field, sparse assembly with duplicate slots, a diagonally dominant Jacobi system and a particle update with a fixed point.");
+        if ui
+            .add_enabled(
+                self.verify.is_none(),
+                egui::Button::new("Run synthetic GPU checks"),
+            )
+            .clicked()
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.verify = Some(rx);
+            self.compute = "Running…".into();
+            std::thread::spawn(move || {
+                let _ = tx.send(
+                    compute::Cuda::new()
+                        .and_then(|c| c.verify())
+                        .unwrap_or_else(|e| e),
+                );
+            });
+        }
+        ui.label(&self.compute);
+        small(ui,"These checks exercise numerical kernels only. Docking and model jobs keep their original engines. No FEA or molecular dynamics model has been validated.");
+    }
+}
+fn pose_rows(ui: &mut Ui, runs: &[J], index: &mut usize, metric: Option<&str>) {
+    egui::Grid::new("poses")
+        .striped(true)
+        .spacing([18., 6.])
+        .show(ui, |ui| {
+            ui.strong("Pose");
+            ui.strong("kcal/mol");
+            if let Some(t) = metric {
+                ui.strong(format!("{t} Å"));
+            }
+            ui.end_row();
+            for (i, p) in runs.iter().enumerate() {
+                let text = if p["seed"].is_number() {
+                    format!("Seed {}", p["seed"])
+                } else {
+                    format!("Pose {}", i + 1)
+                };
+                ui.selectable_value(index, i, text);
+                ui.monospace(format!("{:.3}", num(&p["score"])));
+                if metric.is_some() {
+                    ui.monospace(format!("{:.2}", num(&p["rmsd"])));
+                }
+                ui.end_row();
+            }
+        });
+}
+impl eframe::App for App {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        CANVAS.to_normalized_gamma_f32()
+    }
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if let Some(rx) = &self.verify {
+            if let Ok(s) = rx.try_recv() {
+                self.compute = s;
+                self.verify = None
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if let Some(job) = self.jobs.poll(ctx) {
+            if job == "structure" || job == "dock" {
+                let r = if job == "structure" {
+                    &self.jobs.custom
+                } else {
+                    &self.jobs.custom["model"]
+                };
+                self.custom = Some(Arc::new(Protein::read(&r["rows"], &r["ranges"])));
+                self.pose = 0;
+                self.v.reset();
+                self.v.revision += 1;
+                self.v.full = job == "structure";
+                self.v.style = if self.v.full { 1 } else { 0 };
+            }
+        }
+        self.header(ctx);
+        egui::Window::new("Oxiranyl guide").open(&mut self.guide).default_width(440.).show(ctx,|ui|{
+            ui.heading("Inspect a binding pocket");
+            ui.label("Choose a study above the title. Drag to rotate, right-drag to pan and scroll to zoom. Assembly shows the complete model. Reset view returns to the pocket.");
+            ui.label("CP-17 edits load saved searches. Carfilzomib distance guides use the reacted positions in CP-17. Choose the experimental study to inspect its deposited bonds.");
+            ui.heading("Work with your own files");
+            ui.label("Open MOL or SDF in Workspace. Use Properties for descriptors, or Stoichiometry to review a reaction and export CSV. New study accepts fitted atomic models and a reviewed rigid receptor for docking.");
+            ui.label("Calculations need the installed chemistry workers. Export results before closing. See Validation for evidence and Compute for diagnostics.");
+        });
+        egui::TopBottomPanel::bottom("status")
+            .frame(egui::Frame::new().fill(CANVAS).inner_margin(10))
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if !self.jobs.status.is_empty() {
+                        ui.label(RichText::new(&self.jobs.status).color(BLUE));
+                    }
+                    small(ui, &self.adapter);
+                    if self.tab == 0 {
+                        small(ui, &self.v.status)
+                    }
+                    if self.tab <= 1 {
+                        small(
+                            ui,
+                            "Drag to rotate   ·   Right-drag to pan   ·   Scroll to zoom",
+                        )
+                    }
+                });
+            });
+        if matches!(self.tab, 0 | 1 | 4 | 5) {
+            egui::SidePanel::right("inspector")
+                .resizable(true)
+                .default_width(385.)
+                .width_range(310.0..=520.)
+                .frame(egui::Frame::new().fill(CANVAS).inner_margin(16))
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt(self.tab)
+                        .show(ui, |ui| {
+                            group().show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                match self.tab {
+                                    0 => self.dock_controls(ui),
+                                    1 => self.workspace(ui),
+                                    _ => {
+                                        let kind = if self.tab == 5 { "bbb" } else { "sar" };
+                                        self.jobs.form(ui, kind);
+                                        if self.jobs.predictions[kind]["action"] == kind {
+                                            export(
+                                                ui,
+                                                &self.jobs.predictions[kind],
+                                                "result.json",
+                                                &mut self.jobs.status,
+                                            );
+                                            report(ui, &self.jobs.predictions[kind]);
+                                        }
+                                        if self.tab == 5 {
+                                            self.jobs.pilot(ui, "bbb")
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                });
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(CANVAS).inner_margin(16))
+            .show(ctx, |ui| {
+                group().show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    if self.tab <= 1 {
+                        self.scene(ui);
+                        return;
+                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt(self.tab)
+                        .show(ui, |ui| match self.tab {
+                            2 => self.properties(ui),
+                            3 => self.sheet.show(ui, &mut self.jobs),
+                            4 | 5 => lab::assays(
+                                ui,
+                                self.tab == 5,
+                                if self.tab == 5 {
+                                    &self.d.bbb
+                                } else {
+                                    &self.d.sar
+                                },
+                            ),
+                            6 => {
+                                if ui.button("Save validation summary").clicked() {
+                                    self.jobs.status = save("validation.md", VALIDATION.as_bytes())
+                                }
+                                for line in VALIDATION.lines() {
+                                    if line.starts_with('#') {
+                                        title(ui, line.trim_start_matches('#').trim())
+                                    } else if line.starts_with('[') {
+                                        ui.horizontal_wrapped(|ui| {
+                                            for part in line.split(" · ") {
+                                                if let Some((name, url)) =
+                                                    part.trim_start_matches('[').split_once("](")
+                                                {
+                                                    ui.hyperlink_to(
+                                                        name,
+                                                        url.strip_suffix(')').unwrap_or(url),
+                                                    );
+                                                }
+                                            }
+                                        });
+                                    } else if !line.is_empty() {
+                                        ui.label(line.replace("**", ""));
+                                    }
+                                }
+                            }
+                            _ => self.compute(ui),
+                        });
+                });
+            });
+    }
+}
+fn main() -> eframe::Result {
+    let mut opt = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1420., 900.])
+            .with_min_inner_size([980., 640.]),
+        renderer: eframe::Renderer::Wgpu,
+        multisampling: 4,
+        depth_buffer: 24,
+        ..Default::default()
+    };
+    if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut opt.wgpu_options.wgpu_setup {
+        setup.power_preference = wgpu::PowerPreference::HighPerformance;
+        setup.instance_descriptor.backends = if cfg!(target_os = "macos") {
+            wgpu::Backends::METAL
+        } else {
+            wgpu::Backends::VULKAN
+        };
+    }
+    eframe::run_native("Oxiranyl", opt, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}

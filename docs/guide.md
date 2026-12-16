@@ -1,6 +1,8 @@
 # Oxiranyl guide
 
-Open **Oxiranyl.cmd** in the project directory and leave its terminal open. The browser starts on **Docking**. The system menu above the title offers two Tv20S studies and an imatinib control. The **Guide** button gives a shorter walkthrough offline.
+Open **Oxiranyl.cmd** for the [native desktop edition](native.md). In **Docking**, use the menu above the title to choose a study. **CP-17 · Experimental** opens the deposited adduct. Choose **Thr1 close-up** for the active site. In the prediction view, enable **Show comparison** to superimpose the experimental model. **Compute** identifies the renderer and offers synthetic checks.
+
+The detailed browser walkthrough below applies to **Oxiranyl browser.cmd**. Leave that terminal open when using the browser edition. The **Guide** button gives a shorter walkthrough offline.
 
 ## Inspect carfilzomib and covalent bonds
 
