@@ -127,6 +127,31 @@ pub fn surface(dark: bool) -> Color32 {
     if dark { Color32::from_gray(33) } else { Color32::WHITE }
 }
 
+/// Pin the shading to the inspector frame so the gradient stays still when scrolling.
+pub fn inspector_background(ui: &egui::Ui) {
+    let rect = ui.max_rect().expand(16.);
+    if !rect.is_positive() || !rect.is_finite() {
+        return;
+    }
+    let shades = if ui.visuals().dark_mode {
+        [(44, 39), (34, 32), (25, 25)]
+    } else {
+        [(255, 252), (248, 246), (240, 240)]
+    };
+    let mut mesh = egui::Mesh::default();
+    for (i, (left, right)) in shades.into_iter().enumerate() {
+        let y = rect.top() + rect.height() * [0., 0.54, 1.][i];
+        mesh.colored_vertex(egui::pos2(rect.left(), y), Color32::from_gray(left));
+        mesh.colored_vertex(egui::pos2(rect.right(), y), Color32::from_gray(right));
+        if i > 0 {
+            let k = (2 * i - 2) as u32;
+            mesh.add_triangle(k, k + 1, k + 2);
+            mesh.add_triangle(k + 2, k + 1, k + 3);
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
 pub fn muted(dark: bool) -> Color32 {
     if dark { Color32::from_gray(187) } else { Color32::from_gray(85) }
 }

@@ -407,18 +407,14 @@ impl App {
                     let old = self.tab;
                     for k in [1, 2, 3, 0, 4, 5, 6] {
                         let active = self.tab == k;
+                        let label = RichText::new(TABS[k]).size(13.);
                         let response = ui.add(
-                            egui::Button::new(RichText::new(TABS[k]).size(13.).color(if active { ink } else { muted }))
+                            egui::Button::new(if active { label.strong().color(ink) } else { label.color(muted) })
                                 .corner_radius(egui::CornerRadius::same(9))
                                 .fill(if active { visuals.selection.bg_fill } else { Color32::TRANSPARENT }),
                         );
                         if response.clicked() {
                             self.tab = k
-                        }
-                        if active {
-                            // Mark selection with shape as well as color.
-                            ui.painter().hline(response.rect.shrink(9.).x_range(),
-                                response.rect.bottom() - 3., egui::Stroke::new(1.5, accent));
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1165,10 +1161,11 @@ impl eframe::App for App {
                 .width_range(310.0..=520.)
                 .frame(egui::Frame::new().fill(canvas).inner_margin(16))
                 .show(ctx, |ui| {
+                    appearance::inspector_background(ui);
                     egui::ScrollArea::vertical()
                         .id_salt(self.tab)
                         .show(ui, |ui| {
-                            group(ui).show(ui, |ui| {
+                            egui::Frame::new().inner_margin(18).show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
                                 match self.tab {
                                     0 => self.dock_controls(ui),
