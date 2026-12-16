@@ -2,6 +2,8 @@
 
 Oxiranyl opens as a native Rust desktop application. The Windows build renders in Vulkan and uses the NVIDIA CUDA driver for molecular surface density and synthetic numerical controls. The [Apple Silicon installer](docs/native.md#apple-silicon) uses Metal for rendering and compute. The original ChemFlow command line and browser edition remain available separately.
 
+For the Mac, start with the [illustrated Structure Library and Thermal Cloud guide](docs/structure-library.md). The [verification record](docs/validation-library.md) separates display checks from scientific claims.
+
 Start with the [workflow and controls](docs/guide.md), [Tv20S and PyMOL evidence](docs/tv20s-review.md) and [scientific audit prompt](docs/oxiranyl-prompt.md). Docking opens by default. Select **Workspace** for the file inspector.
 
 ## Open the workspace
@@ -25,7 +27,7 @@ The controls and Python setup below describe the retained browser edition. **Oxi
     .\.venv\Scripts\python.exe -m oxiranyl gui
     python -m oxiranyl gui
 
-The GUI opens in your browser. It uses an automatically selected port on 127.0.0.1 and needs no internet connection. If your browser does not open, follow the printed local URL. Use `--no-browser` to print the address without opening a tab. Keep the terminal open while working and press Ctrl+C there to stop the server.
+The GUI opens in your browser. For Structure Library preview support, follow the [library installation instructions](docs/native.md#structure-library-runtime). It uses an automatically selected port on 127.0.0.1 and needs no internet connection. If your browser does not open, follow the printed local URL. Use `--no-browser` to print the address without opening a tab. Keep the terminal open while working and press Ctrl+C there to stop the server.
 
 - Try the illustrative Aster-01 sample or select **Open file** for a two-record synthetic SDF. You can also drop a supported file up to 8 MiB onto the page. Keep confidential research outside this development workspace.
 - Drag or use the arrow keys to rotate. Use the wheel or + and − to zoom. Click an atom or a table row to highlight it. For SDF, choose a record in **Inspection**. The source view contains the whole file.

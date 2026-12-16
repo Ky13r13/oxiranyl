@@ -1,0 +1,72 @@
+# Oxiranyl 0.3 · Mac user guide
+
+Open **Applications → Oxiranyl**. Choose **Docking** to explore saved poses or **Structure Library** to find and save public models, density maps and published files. Both work independently of PyMOL and Codex.
+
+Use public or synthetic examples in this edition. The library stores its files locally. Searching sends your query to the selected public providers. Loading a thumbnail or preview requests that public resource. No local structure bytes, notes or tags are sent to those providers.
+
+## 1. See the thermal cloud
+
+1. In **Docking**, open the study menu above the title and select **Imatinib · ABL · 1IEP**.
+2. In the right inspector choose **Pose heatmap → Density cloud → All poses**. Leave **Selected pose** checked. The sticks identify one pose and the translucent field summarizes all 26 saved poses.
+3. Select **Run leaders** and then click row 1, column 2. The selected sticks move. The cloud still summarizes only the six top-ranked poses, one per run.
+4. Select **Selection only** to isolate the chosen pose. Switch to **Pose sticks → All poses** to inspect the underlying orientations.
+5. Drag to rotate, scroll to zoom and right-drag to pan. Use **Reset view** to return to the pocket. Try **Ribbons** or **Ligand only** if the surface obscures a feature.
+
+![The imatinib cloud and score table rendered on an Apple M5](figures/thermal-cloud.jpg)
+
+**Read the colors.** Cyan marks lower local mean Vina scores and gold marks higher ones. The scale stays fixed across the filters for a study. Each pose contributes at most once at a point, using its nearest atom. Overlap and depth affect opacity. The field does not represent temperature, electron density, equilibrium occupancy or binding free energy.
+
+**Check a suspected clash.** Show the selected pose and open **Steric overlap · 1IEP**. Move the minimum slider, compare the two counts, then click a pair to see its separation. Pink marks both atoms. Save the report with the threshold and coordinates' source identifier. Polar contacts can have positive overlap. These measurements use heavy atoms only.
+
+## 2. Find and preview a structure
+
+1. Select **Structure Library** in the top navigation. A separate Oxiranyl window opens. Start in **Discover** and choose **RCSB · 4HHB** for a public hemoglobin structure.
+2. Select the row to see the accession, source, method, available files, authors and publication details. Click **Preview** next to **4HHB.cif**. The viewer uses a temporary copy.
+3. Try **Cartoon**, **Ball and stick** and **Surface**. Choose chain, secondary structure or element coloring. Clear a chain checkbox to hide that chain. Drag to rotate, scroll to zoom and Control-drag to pan.
+4. Use **Expand** to fill the library window. **Reset** restores the starting camera. **PNG** exports the rendered view. **Results** returns to the table.
+
+![4HHB shown in the native Mac Structure Library window with four chain controls](figures/structure-library.jpg)
+
+**Search shortcuts.** Press Command-K to return to Discover, then type a query. Use a source filter before pressing Search. Choose **Cards** for available thumbnails or click a column heading in **Table** to sort. Right-click a record for favorite, copy and JSON actions. Drag a divider to resize a panel. Escape returns from preview.
+
+- **RCSB** accepts a PDB accession, a name, an organism or a publication keyword. Prefix an ambiguous ID with PDB followed by a colon. Prefer mmCIF. Some entries have no legacy PDB file.
+- **EMDB** accepts an EMD accession or search terms. The **Cryo-EM Maps** tab searches EMDB, which also contains other electron microscopy methods. Check the record before identifying its origin.
+- **Zenodo** supports titles, keywords and DOIs in **Published Datasets**. Only supported standalone files appear. Use **Original entry** to inspect other attachments and the license. A published PDBQT is a prepared file.
+- **PubChem** accepts compound names such as aspirin or a numeric CID with PubChem selected. Its supplied SDF here has 2D coordinates.
+- **AlphaFold** accepts a UniProt accession such as P69905. The provider supplies predicted models. They have no experimental resolution.
+
+Method, resolution, mass, organism, date and format filters refine the current result page. Unknown fields drop out when that filter is active. Dates may refer to a publication, model creation or archive release. Look through additional pages before concluding that there are no matches.
+
+## 3. Inspect an experimental map
+
+1. Choose **Cryo-EM Maps** and select **EMDB · EMD-1003**. Open the record and preview the compressed map.
+2. Adjust **Density level** slowly. Raising the threshold retains regions above a higher value. This display level is a visual choice. Check the deposit for any author recommendation.
+3. Read the stride beside the slider. A stride of 2 means the preview samples every second grid point on each axis. Fine details may disappear. Use **Download** for the unmodified original.
+
+![EMD-1003 showing the adjustable density level and display stride](figures/emdb-map.jpg)
+
+The viewer shows the map by itself in a local frame. It does not fit a model into the density. A map from EMDB represents experimental data. The Thermal Cloud in Docking is computed from saved ligand poses. Keep those two layers separate when interpreting a figure.
+
+## 4. Save, organize and reopen offline
+
+1. Choose **Save record** to keep metadata. Choose **Download** beside a file to keep the original bytes as well. Wait for **Complete** in **Downloads** before closing the library.
+2. Open **My Library**. Select a record, enter a collection name, tags and notes, then choose **Save changes**. Use the star for **Favorites**. **Archive** hides the record and retains its bytes. A subsequent search for the accession can bring the record back.
+3. Switch on **Offline**. Open a saved record and select **View**. Existing transfers continue. Offline searches require a previously cached query and page. Saved files can be found directly through My Library.
+4. Choose **Reveal** to see the stored file in Finder, **Export** for a byte-preserving copy, or **JSON** or **CSV** to export metadata. Metadata can contain notes and local paths. Review it before sharing.
+5. Use **Import files** for public or synthetic PDB, CIF, mmCIF, PDBQT, MAP, MRC, SDF, MOL2, XYZ or GZIP files. Imports keep the user-imported origin. A filename alone cannot establish a method or experimental identity.
+
+**Storage.** By default the catalog is under `~/Library/Application Support/Oxiranyl/Structure Library`. Back up this folder while the window is closed. If you changed **Storage**, back up each original file directory as well. Changing storage affects new files only. Renaming or editing a managed original can prevent integrity checks from passing.
+
+## 5. Troubleshooting and limits
+
+- **No results.** Clear filters, confirm the source and re-run the search. Check provider messages and the Offline switch. Search results can be cached for 30 minutes.
+- **Transfer interrupted.** Open Downloads and choose **Retry**. A valid remote version identifier and HTTP range support permit resume. Otherwise the transfer restarts. Partial files can occupy disk space. Transfer percentage and ETA need a known size.
+- **Large map.** The preview streams the file and limits each displayed axis to 112 samples. It supports real-valued MRC modes 0, 1, 2 and 6. Coordinate previews are limited to 32 MiB after decompression. Only GZIP decompression is supported. General ZIP and TAR extraction is outside this release.
+- **Viewer unavailable.** Use the packaged Mac app for the bundled viewer. For the browser edition, follow the source installation notes. Use the original file if the viewer does not recognize a representation.
+- **New docking unavailable.** The library does not prepare or dock imported files. New Mac docking requires a replacement for the pinned Windows Vina executable. DFT and predictive thermodynamics remain future work.
+
+## 6. Reproducible figures
+
+Record the app version, repository, accession, source revision, checksum, pose rank, run or map stride, and display settings. Keep the original file alongside exported metadata. For maps, record the contour value. For thermal views, record the pose scope and opacity. A screenshot alone cannot reproduce a calculation.
+
+The project includes a numerical verification record and test protocol. Scientific promotion still requires an independent review. Keep confidential laboratory data outside this development workflow.

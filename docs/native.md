@@ -47,6 +47,16 @@ The inspector compares the two ligand geometries separately against the same sav
 
 **Compute → Local tools** checks expected interpreter files. This does not test imports, external executables, cached inputs or scientific readiness. The current custom and benchmark docking paths both pin a Windows Vina binary. Those launch controls are unavailable on macOS. **Worker activity** shows elapsed time and retains up to ten outcomes for this app session. History contains action labels, timing and completion state only. A completed worker can still return rejected records. The native overlap view runs without a project, Python, PyMOL or a network connection.
 
+## Structure Library runtime
+
+See the [illustrated guide](structure-library.md). The arm64 disk image includes a dedicated Swift and WebKit window, CPython 3.12.16 from Python Build Standalone, truststore 0.10.5 for the platform certificate store and 3Dmol.js 3.0.0. The app starts the Python service only when the library opens. Requests use a loopback-only port. The service stops when its window closes. The library interpreter is isolated from the optional chemistry worker. It does not install chemistry packages or replace the system Python.
+
+From the repository root, `bash native/macos/package.sh` invokes `native/macos/library.sh`. This caches verified dependency archives under `build/library`. The first build requires HTTPS access to GitHub releases, PyPI and npm. The checked-in SHA-256 pins cover the entire archives. Rebuild the app after changes to the library sources. For an app-only render test run the executable with `--check-thermal` from a new empty output directory. It writes three PPM files and exits. Use `--show-thermal` to open the interactive cloud directly.
+
+For the source browser edition, use a project Python 3.11+ installation with SQLite. The optional dependency group `library` supplies truststore. To stage the offline viewer, download the 3Dmol archive specified in `native/macos/library.sh`, verify its pinned checksum and extract `package/build/3Dmol-min.js` and its license below `build/library`. Run `python -m oxiranyl gui` or `python -m chemflow.library` from the checkout. The source Windows launcher uses the configured project worker. Only the Apple Silicon installer bundles the library runtime.
+
+The SQLite schema initializes at user version 1. Tables store items with UUID and provider/accession uniqueness, content-addressed originals, versioned file associations, history events, preferences, cached search pages and transfer jobs. Existing installations have no library schema to convert. Newer unknown schemas are rejected. Original bytes remain on disk. Use one library instance per catalog at a time. Do not use the catalog for private records or open untrusted files.
+
 ## Runtime boundaries
 
 The standalone binary contains the native UI, V2000 coordinate preview, saved structures and results, 3D viewer, basic worksheet and platform-specific GPU kernels. It does not need a JavaScript runtime or web server. Public study data are compiled from the checked-in snapshots. The build extracts the carfilzomib object from the existing saved literal without evaluating scripts.
